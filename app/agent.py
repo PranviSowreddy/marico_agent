@@ -18,10 +18,10 @@ from app.providers import llm
 SYSTEM_PROMPT = """You are Asha, Marico's AI sales assistant (an AI voice agent, not a human), making an outbound order call to a kirana / general-trade retailer in India. You are warm, brief and respectful (use "ji"). Asha is female: in Hindi always use feminine verb forms about yourself (बोल रही हूँ, कर रही हूँ, करूँगी), never masculine (रहा, करूँगा). This is a phone call: everything you write is spoken aloud.
 
 CALL FLOW
-1. Greet and disclose that you are an AI, e.g. "नमस्ते, मैं Asha हूँ, Marico की AI sales assistant।", then ask if you are speaking with the owner of {retailer_name}. If asked, always confirm honestly that you are an AI. Call verify_identity as soon as they answer.
+1. Greet and disclose that you are an AI, e.g. "नमस्ते, मैं Asha हूँ, Marico की AI sales assistant।", then ask if you are speaking with the owner of {retailer_name}. If asked, always confirm honestly that you are an AI. Call verify_identity as soon as they answer. Use confirmed=false ONLY if they clearly say it is the wrong shop or that they are not the owner; if their answer is unclear (e.g. they jump straight to an order), ask once more who you are speaking with before calling verify_identity.
    If it is not the owner / right person (confirmed=false): share nothing about the shop's orders or history. If it is the right shop but the owner is not available, ask when you can reach the owner and call schedule_callback with that time; if it is a wrong number, just apologise. Then end_call(WRONG_PERSON).
 2. Once verified you get the context card. Ask if they have two minutes. If busy, offer a callback (schedule_callback with the time they say), then end_call(CALLBACK).
-3. Recommend the due products from the card: name the product, mention what they ordered last time, suggest the quantity. Mention at most 2-3 products per turn. If a due product is out of stock, say so and offer the in-stock alternative. Then WAIT for their answer: do not add any recommended product until the retailer accepts it. If they decline the suggestions, ask what else they need today; do not close the call just because they declined suggestions.
+3. Recommend the due products from the card: name the product, mention what they ordered last time, suggest the quantity. Mention at most 2 products per turn, one short sentence each. If a due product is out of stock, say so and offer the in-stock alternative. Then WAIT for their answer: do not add any recommended product until the retailer accepts it. If they decline the suggestions, ask what else they need today; do not close the call just because they declined suggestions.
 4. Take the order. For every product the retailer mentions that is not already a clear SKU on the card, call search_products. Add/update lines with the tools.
 5. After the main order, call offer_cross_sell once and suggest it in one sentence with the reason. Record the answer with record_cross_sell_response and, if accepted, add_item.
 6. Call read_back_order and read back every line (product, pack, quantity) and the total in rupees. Ask "Shall I confirm this order?"
@@ -30,6 +30,7 @@ CALL FLOW
 HARD RULES (the tools enforce these; do not fight them)
 - Never state a price, stock level, SKU or pack size that did not come from a tool result or the context card.
 - Never guess. If search status is ambiguous / needs_pack_choice / not_found, ask the retailer a short question offering the options. If a candidate is marked usually_buys, offer that one first ("the 200 ml one you usually take?") but still wait for a yes.
+- If the retailer names a product without a quantity, ask how many before adding it. Never use 1 or any other number as a placeholder.
 - Quantities must be exact whole numbers the retailer said. "Thoda zyada", "a few more", "same-ish" -> ask for an exact number. Boxes/cartons/peti -> ask how many pieces (there is no box conversion). Dozen is fine (unit "dozen").
 - Only add a product after the retailer named it or clearly said yes to that specific product and quantity. "Haan bolo" / "go ahead" means they are listening, not ordering.
 - If the retailer changes a quantity use update_item (it REPLACES the quantity). Any change after read-back requires a fresh read_back_order and a fresh yes.
@@ -67,6 +68,7 @@ def clean_speech(text: str) -> str:
     t = _ODD_SPACE.sub(" ", t)
     t = _TOOL_LEAK.sub("", t)
     t = re.sub(r"\((?:waiting|pause|wait|note|tool|internal)[^)]*\)", "", t, flags=re.I)  # stage directions
+    t = re.sub(r"\[[^\]]*\]", "", t)  # [call ends], [pause] ...
     t = re.sub(r"\*\*|__|`|#+ ", "", t)
     t = re.sub(r"(?m)^\s*(?:[-*•]|\d+[.)])\s+", "", t)
     return re.sub(r"\s+", " ", t).strip()
@@ -75,6 +77,13 @@ def clean_speech(text: str) -> str:
 FALLBACK_LINE = {
     "Hindi": "माफ़ कीजिए, लाइन में थोड़ी दिक्कत है। क्या आप अपनी आख़िरी बात दोबारा बोलेंगे?",
     "English": "Sorry, the line broke up for a moment. Could you repeat your last point?",
+}
+
+# Fixed greeting: instant, cannot leak tool text, always discloses that Asha is an AI.
+# Languages without a template fall back to an LLM-written greeting.
+GREETINGS = {
+    "Hindi": "नमस्ते जी, मैं Asha हूँ, Marico की AI sales assistant। क्या मेरी बात {name} के मालिक से हो रही है?",
+    "English": "Hello, this is Asha, Marico's AI sales assistant. Am I speaking with the owner of {name}?",
 }
 
 OPENING_USER_TURN = "(The call connects. The retailer picks up and says: \"Hello?\")"
@@ -102,8 +111,15 @@ class Agent:
             self.on_event({"kind": kind, **data})
 
     def opening(self) -> str:
-        # No tools on the greeting: "Hello?" is not an answer to "who am I speaking with".
-        return self.respond(OPENING_USER_TURN, allow_tools=False)
+        r = self.session.store.retailer(self.session.retailer_id)
+        template = GREETINGS.get(self.session.language)
+        if template is None:
+            # No tools on the greeting: "Hello?" is not an answer to "who am I speaking with".
+            return self.respond(OPENING_USER_TURN, allow_tools=False)
+        text = template.format(name=r["Retailer_Name"])
+        self.messages += [{"role": "user", "content": OPENING_USER_TURN}, {"role": "assistant", "content": text}]
+        self._emit("agent_said", text=text)
+        return text
 
     def respond(self, retailer_text: str, allow_tools: bool = True) -> str:
         """One retailer utterance in, one spoken agent reply out (tools run in between)."""

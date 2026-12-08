@@ -36,7 +36,6 @@ def oms(tmp_path):
 
 def test_full_order_through_agent_loop(oms):
     chat = scripted(
-        "Namaste ji, Marico se Asha. Kya main Friends Provisions se baat kar rahi hoon?",
         [call("verify_identity", confirmed=True)], "Dhanyavaad ji. Do minute hain?",
         [call("add_item", sku_id="P001", quantity=10)],
         [call("update_item", sku_id="P001", quantity=15)],
@@ -51,7 +50,7 @@ def test_full_order_through_agent_loop(oms):
     assert a.ended and a.session.outcome == "ORDER_PLACED"
     [order] = oms.orders(a.session.call_id)
     assert order["lines"][0]["quantity_units"] == 15
-    assert a.usage["llm_calls"] == 10
+    assert a.usage["llm_calls"] == 9  # greeting is a template, no LLM call
 
 
 def test_tool_error_is_fed_back_not_raised(oms):
@@ -107,15 +106,30 @@ def test_provider_fallback(monkeypatch):
     assert len(r.errors) == 2 and "429" in r.errors[0]
 
 
+def test_bracketed_directions_removed():
+    from app.agent import clean_speech
+    assert clean_speech("आपका दिन शुभ हो! [call ends]") == "आपका दिन शुभ हो!"
+
+
 def test_clean_speech():
     from app.agent import clean_speech
     raw = "**Parachute** 500 ml​​, 15 pieces.\n- total 2,640 rupees *end_call(ORDER_PLACED)*"
     assert clean_speech(raw) == "Parachute 500 ml, 15 pieces. total 2,640 rupees"
 
 
-def test_opening_has_no_tools(oms):
-    chat = scripted("Namaste ji, kya main Friends Provisions se baat kar rahi hoon?")
+def test_opening_is_template_with_ai_disclosure(oms):
+    chat = scripted()
     a = Agent("R003", oms, chat=chat)
+    text = a.opening()
+    assert "AI" in text and "Friends Provisions" in text
+    assert chat.seen == [] and not a.session.identity_checked
+    assert a.messages[-1] == {"role": "assistant", "content": text}
+
+
+def test_opening_without_template_uses_llm_without_tools(oms):
+    chat = scripted("வணக்கம், நான் Asha, Marico-வின் AI sales assistant.")
+    a = Agent("R003", oms, chat=chat)
+    a.session.language = "Tamil"
     a.opening()
     assert chat.seen[0]["tools"] is False and not a.session.identity_checked
 

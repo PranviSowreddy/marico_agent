@@ -153,7 +153,9 @@ def test_callback_complaint_escalation_dnc(oms):                         # CS02/
     get_store().retailer("R012")["Do_Not_Call"] = False   # undo in-memory flag for other tests
 
 
-def test_cross_sell_only_once(call):                                     # CS14
+def test_cross_sell_only_after_main_order_and_once(call):               # CS14
+    assert call_tool(call, "offer_cross_sell", {})["error"] == "no_main_order"
+    call_tool(call, "add_item", {"sku_id": "P001", "quantity": 10})
     first = call_tool(call, "offer_cross_sell", {})
     assert first["ok"]
     assert call_tool(call, "offer_cross_sell", {})["error"] == "already_offered"

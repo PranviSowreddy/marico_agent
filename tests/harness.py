@@ -45,7 +45,7 @@ How to reply:
 - Write ONLY the words you say aloud: one short sentence, at most about 20 words. No narration, no quotes, no stage directions.
 - Do not invent extra products, quantities or problems beyond your goal.
 - Never say you are an AI or that this is a test.
-- When the agent has said goodbye or the call is clearly over, reply exactly {hangup}"""
+- Reply exactly {hangup} ONLY after the agent has said goodbye. Never hang up while the agent is still asking you something; answer the question instead."""
 
 
 def load_scenarios(ids: list[str] | None = None) -> list[dict]:
@@ -80,11 +80,17 @@ def run_scenario(sc: dict) -> dict:
     error = None
     for _ in range(sc["max_turns"]):
         retailer_msgs.append({"role": "user", "content": agent_text})   # agent speaks to the retailer LLM
-        try:
-            rr = llm.chat(retailer_msgs, only=RETAILER_PROVIDERS, temperature=0.7)
-        except llm.AllProvidersFailed as e:
-            error = f"retailer LLM failed: {e}"
+        rr = None
+        for wait in (0, 15, 30, 60):   # free tiers: back off on per-minute rate limits
+            time.sleep(wait)
+            try:
+                rr = llm.chat(retailer_msgs, only=RETAILER_PROVIDERS, temperature=0.7)
+                break
+            except llm.AllProvidersFailed as e:
+                error = f"retailer LLM failed: {e}"
+        if rr is None:
             break
+        error = None
         said = re.sub(r"\s+", " ", rr.content.replace('"', "")).strip()
         retailer_msgs.append({"role": "assistant", "content": said})
         if HANGUP in said or not said:
@@ -227,7 +233,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("ids", nargs="*")
     ap.add_argument("--repeat", type=int, default=1)
-    ap.add_argument("--workers", type=int, default=3)
+    ap.add_argument("--workers", type=int, default=2)
     a = ap.parse_args()
 
     scenarios = load_scenarios(a.ids) * a.repeat

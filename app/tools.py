@@ -161,6 +161,9 @@ def offer_cross_sell(s: CallSession) -> dict:
     """Returns the one cross-sell suggestion for this call. Works only once per call."""
     if (err := _need_identity(s)):
         return err
+    if not s.order.lines:
+        return {"ok": False, "error": "no_main_order",
+                "message": "Cross-sell only after the retailer has ordered something. Take their order first."}
     if s.cross_sell_offered:
         return {"ok": False, "error": "already_offered",
                 "message": "A cross-sell was already suggested in this call. Do not suggest another."}
