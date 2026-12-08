@@ -48,10 +48,12 @@ class AllProvidersFailed(RuntimeError):
 
 # Some gpt-oss hosts leak tool calls or reasoning into the text instead of real tool_calls,
 # and then invent the retailer's answers. Such a reply is rejected and the next provider tried.
-_LEAK = re.compile(r'\{\s*"(tool|ok|sku_id|arguments)"\s*:|\bWe need to\b|<\|(channel|call|start)\|>')
+_LEAK = re.compile(r'\{\s*"\w+"\s*:|\bWe need to\b|<\|(channel|call|start|message)\|>|\b\w+_\w+\s*\(\s*\{')
+LEAK_RETRIES = 1  # same provider is retried this many times before moving on
 
 
 def leaked(text: str) -> bool:
+    """Any JSON object or snake_case call in speech means a tool call went into the text."""
     return bool(_LEAK.search(text or ""))
 
 
@@ -104,30 +106,41 @@ def chat(messages: list[dict], tools: list[dict] | None = None, only: str | None
         if client is None:
             errors.append(f"{p['name']}: no {p['key_env']} in .env")
             continue
-        t0 = time.monotonic()
-        try:
-            kwargs = dict(model=p["model"], messages=_for_provider(messages, p["name"]),
-                          temperature=config.LLM_TEMPERATURE if temperature is None else temperature)
-            if tools:
-                kwargs["tools"] = tools
-            if p.get("extra_body"):
-                kwargs["extra_body"] = p["extra_body"]
-            resp = client.chat.completions.create(**kwargs)
-            if not resp.choices:
-                raise ValueError("empty response")
-            m = resp.choices[0].message
-            calls = [{"id": tc.id or f"call_{uuid.uuid4().hex[:8]}", "name": tc.function.name,
-                      "arguments": tc.function.arguments or "{}",
-                      "extra_content": (getattr(tc, "model_extra", None) or {}).get("extra_content")}
-                     for tc in (m.tool_calls or [])]
-            if not calls and not (m.content or "").strip():
-                raise ValueError("no content and no tool calls")
-            if leaked(m.content):
-                raise ValueError(f"tool call/reasoning leaked into text: {m.content[:80]!r}")
-            u = resp.usage
-            return LLMReply(m.content or "", calls, p["name"], p["model"],
-                            getattr(u, "prompt_tokens", 0) or 0, getattr(u, "completion_tokens", 0) or 0,
-                            round(time.monotonic() - t0, 2), errors)
-        except Exception as e:  # noqa: BLE001 - any failure means "try the next provider"
-            errors.append(f"{p['name']}: {type(e).__name__}: {str(e)[:200]}")
+        for attempt in range(LEAK_RETRIES + 1):
+            reply = _try(p, client, messages, tools, temperature, errors)
+            if reply is not None:
+                return reply
+            if not errors[-1].startswith(f"{p['name']}: leak"):
+                break  # real API error: go to the next provider
     raise AllProvidersFailed("; ".join(errors))
+
+
+def _try(p, client, messages, tools, temperature, errors) -> LLMReply | None:
+    t0 = time.monotonic()
+    try:
+        kwargs = dict(model=p["model"], messages=_for_provider(messages, p["name"]),
+                      temperature=config.LLM_TEMPERATURE if temperature is None else temperature)
+        if tools:
+            kwargs["tools"] = tools
+        if p.get("extra_body"):
+            kwargs["extra_body"] = p["extra_body"]
+        resp = client.chat.completions.create(**kwargs)
+        if not resp.choices:
+            raise ValueError("empty response")
+        m = resp.choices[0].message
+        calls = [{"id": tc.id or f"call_{uuid.uuid4().hex[:8]}", "name": tc.function.name,
+                  "arguments": tc.function.arguments or "{}",
+                  "extra_content": (getattr(tc, "model_extra", None) or {}).get("extra_content")}
+                 for tc in (m.tool_calls or [])]
+        if not calls and not (m.content or "").strip():
+            raise ValueError("no content and no tool calls")
+        if leaked(m.content):
+            errors.append(f"{p['name']}: leak: tool call/reasoning in text: {m.content[:80]!r}")
+            return None
+        u = resp.usage
+        return LLMReply(m.content or "", calls, p["name"], p["model"],
+                        getattr(u, "prompt_tokens", 0) or 0, getattr(u, "completion_tokens", 0) or 0,
+                        round(time.monotonic() - t0, 2), errors)
+    except Exception as e:  # noqa: BLE001 - any failure means "try the next provider"
+        errors.append(f"{p['name']}: {type(e).__name__}: {str(e)[:200]}")
+        return None

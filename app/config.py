@@ -35,8 +35,9 @@ LLM_PROVIDERS = [
     {"name": "openrouter", "base_url": "https://openrouter.ai/api/v1",
      "key_env": "OPENROUTER_API_KEY", "model": "openai/gpt-oss-120b",
      "extra_body": {"reasoning": {"effort": "low"},
-                    # Tested 8 Dec: Crusoe and Together ignored tool results; these three were correct.
-                    "provider": {"order": ["cerebras", "deepinfra", "baseten"], "allow_fallbacks": False}}},
+                    # Tested 8-9 Dec: Crusoe and Together ignored tool results; Cerebras wrote tool
+                    # calls as text after tool results (6/6). Baseten and DeepInfra: 6/6 clean.
+                    "provider": {"order": ["baseten", "deepinfra"], "allow_fallbacks": False}}},
     {"name": "groq", "base_url": "https://api.groq.com/openai/v1",
      "key_env": "GROQ_API_KEY", "model": "openai/gpt-oss-120b",
      "extra_body": {"reasoning_effort": "low"}},

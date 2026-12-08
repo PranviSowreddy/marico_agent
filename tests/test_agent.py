@@ -139,7 +139,7 @@ def test_leaked_tool_text_falls_back(monkeypatch):
     monkeypatch.setattr(llm, "_client", lambda p: fake[p["name"]])
     monkeypatch.delenv("LLM_ONLY", raising=False)
     r = llm.chat([{"role": "user", "content": "x"}])
-    assert r.provider == "groq" and "leaked" in r.errors[0]
+    assert r.provider == "groq" and len(r.errors) == 2 and all("leak" in e for e in r.errors)  # retried once
 
 
 def test_all_providers_down_does_not_crash(oms):
