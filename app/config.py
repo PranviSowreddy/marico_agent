@@ -1,0 +1,29 @@
+"""Central settings. Business thresholds live here so they can be tuned without touching logic."""
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA_PATH = ROOT / "data" / "Marico_Synthetic_Data.xlsx"
+OMS_DB_PATH = ROOT / "oms.sqlite3"
+
+# Every Purchase_History row satisfies Order_Date + Days_Since_Last_Order = 2026-11-20,
+# which is also the inventory snapshot date. We treat it as "today" for the simulation.
+TODAY = date(2026, 11, 20)
+
+# A SKU is "due" once this fraction of the retailer's usual purchase cycle has passed.
+DUE_THRESHOLD = 0.8
+
+# Right-size, not up-size: the suggested basket may not exceed typical order value x this.
+ORDER_VALUE_CAP_MULTIPLIER = 1.2
+
+# Trend adjustment (last order / previous order) is clipped to this band.
+TREND_MIN, TREND_MAX = 0.8, 1.25
+
+# How many due SKUs to put in the agent's context card.
+MAX_RECOMMENDATIONS = 5
+
+# Small trial quantity for a first-time cross-sell SKU.
+CROSS_SELL_TRIAL_UNITS = 3
+
+# Cap on due_ratio when ranking whom to call (see data audit: cycles vs days-since mismatch).
+URGENCY_CAP = 2.0

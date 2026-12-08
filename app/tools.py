@@ -1,0 +1,295 @@
+"""The tools the LLM may call, and the CallSession that holds one call's state.
+
+Every tool returns a dict with "ok". On a rule violation it returns ok=False with an
+"error" code and a "message" telling the LLM what to say/ask - it never raises to the LLM.
+There is deliberately NO discount tool: discount requests can only be declined and logged.
+"""
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field
+
+from app import catalog, recommend
+from app.data import Store, get_store
+from app.oms import OMS
+from app.order import Order, OrderError
+
+OUTCOMES = {"ORDER_PLACED", "NO_ORDER", "CALLBACK", "ESCALATED", "DNC", "WRONG_PERSON", "DECLINED"}
+
+
+class CallBlocked(Exception):
+    """Raised by start_call when the retailer must not be called (e.g. Do-Not-Call)."""
+
+
+@dataclass
+class CallSession:
+    retailer_id: str
+    oms: OMS
+    store: Store = field(default_factory=get_store)
+    call_id: str = field(default_factory=lambda: f"CALL-{uuid.uuid4().hex[:8]}")
+    identity_verified: bool = False
+    identity_checked: bool = False
+    cross_sell_offered: bool = False
+    cross_sell: dict | None = None
+    order_id: str | None = None
+    outcome: str | None = None
+    language: str | None = None
+    events: list[dict] = field(default_factory=list)
+
+    def __post_init__(self):
+        self.order = Order(self.retailer_id, self.store)
+        self.language = self.store.retailer(self.retailer_id)["Preferred_Language"]
+
+    def log(self, kind: str, **data) -> None:
+        self.events.append({"kind": kind, **data})
+
+
+def start_call(retailer_id: str, oms: OMS, store: Store | None = None) -> CallSession:
+    store = store or get_store()
+    r = store.retailer(retailer_id)
+    if r["Do_Not_Call"]:
+        raise CallBlocked(f"{retailer_id} ({r['Retailer_Name']}) has a Do-Not-Call flag. Call not placed.")
+    s = CallSession(retailer_id, oms, store)
+    s.log("call_started", retailer_id=retailer_id)
+    return s
+
+
+# ----------------------------------------------------------------------------- tools
+def _need_identity(s: CallSession) -> dict | None:
+    if not s.identity_verified:
+        return {"ok": False, "error": "identity_not_verified",
+                "message": "Confirm you are speaking to the retailer before discussing orders or history."}
+    return None
+
+
+def verify_identity(s: CallSession, confirmed: bool) -> dict:
+    s.identity_checked = True
+    s.identity_verified = bool(confirmed)
+    s.log("identity", confirmed=bool(confirmed))
+    if not confirmed:
+        s.outcome = "WRONG_PERSON"
+        return {"ok": True, "verified": False,
+                "message": "Not the retailer. Apologise, share no order or purchase details, and end the call."}
+    return {"ok": True, "verified": True, "context": recommend.context_card(s.retailer_id, True, s.store)}
+
+
+def get_retailer_context(s: CallSession) -> dict:
+    if (err := _need_identity(s)):
+        return {**err, "context": recommend.context_card(s.retailer_id, False, s.store)}
+    return {"ok": True, "context": recommend.context_card(s.retailer_id, True, s.store)}
+
+
+def search_products(s: CallSession, query: str) -> dict:
+    res = catalog.search(query, s.retailer_id, s.store)
+    if res.status in ("not_found", "ambiguous"):
+        s.oms.add_insight(s.call_id, s.retailer_id, "search_miss", {"query": query, "status": res.status})
+    return {"ok": True, **res.as_dict()}
+
+
+def check_stock(s: CallSession, sku_id: str) -> dict:
+    if sku_id not in s.store.products:
+        return {"ok": False, "error": "unknown_sku", "message": "Unknown SKU. Use search_products."}
+    st = s.store.stock(s.retailer_id, sku_id)
+    out = {"ok": True, "sku_id": sku_id, "name": s.store.products[sku_id]["display"],
+           "available_units": int(st["Available_Stock_Units"]), "stock_status": st["Stock_Status"]}
+    if out["available_units"] == 0:
+        out["alternatives"] = catalog.alternatives(s.retailer_id, sku_id, s.store)
+    return out
+
+
+def _order_op(s: CallSession, fn, *args) -> dict:
+    if (err := _need_identity(s)):
+        return err
+    before = len(s.order.lost_demand)
+    try:
+        result = fn(*args)
+        s.log("order_change", op=fn.__name__, args=list(args), result=result)
+        return {**result, "order": s.order.summary()}
+    except OrderError as e:
+        for ld in s.order.lost_demand[before:]:
+            s.oms.add_insight(s.call_id, s.retailer_id, "lost_demand", ld)
+        s.log("order_rejected", op=fn.__name__, args=list(args), error=e.code)
+        return e.as_dict()
+
+
+def add_item(s: CallSession, sku_id: str, quantity, unit: str = "piece") -> dict:
+    return _order_op(s, s.order.add_item, sku_id, quantity, unit)
+
+
+def update_item(s: CallSession, sku_id: str, quantity, unit: str = "piece") -> dict:
+    return _order_op(s, s.order.update_item, sku_id, quantity, unit)
+
+
+def remove_item(s: CallSession, sku_id: str) -> dict:
+    return _order_op(s, s.order.remove_item, sku_id)
+
+
+def read_back_order(s: CallSession) -> dict:
+    return _order_op(s, s.order.read_back)
+
+
+def confirm_order(s: CallSession) -> dict:
+    if (err := _need_identity(s)):
+        return err
+    try:
+        summary = s.order.confirm()
+    except OrderError as e:
+        s.log("order_rejected", op="confirm", error=e.code)
+        return e.as_dict()
+    r = s.store.retailer(s.retailer_id)
+    record = {
+        "order_id": s.oms.next_order_id(), "call_id": s.call_id, "channel": "ai_telecall",
+        "retailer_id": s.retailer_id, "retailer_name": r["Retailer_Name"],
+        "distributor_id": r["Distributor_ID"], "lines": summary["lines"],
+        "total_value_inr": summary["total_value_inr"], "confirmation_status": "CONFIRMED",
+        "confirmed_at": s.oms.now(), "language": s.language,
+        "cross_sell": s.cross_sell,
+    }
+    s.oms.save_order(record)
+    s.order_id = record["order_id"]
+    s.log("order_confirmed", order_id=record["order_id"], total=record["total_value_inr"])
+    return {"ok": True, "order": record,
+            "message": "Order placed. Thank the retailer and close the call."}
+
+
+def offer_cross_sell(s: CallSession) -> dict:
+    """Returns the one cross-sell suggestion for this call. Works only once per call."""
+    if (err := _need_identity(s)):
+        return err
+    if s.cross_sell_offered:
+        return {"ok": False, "error": "already_offered",
+                "message": "A cross-sell was already suggested in this call. Do not suggest another."}
+    s.cross_sell_offered = True
+    pick = recommend.cross_sell(s.retailer_id, s.store, exclude=set(s.order.lines))
+    s.log("cross_sell_offered", pick=pick)
+    if not pick:
+        return {"ok": True, "suggestion": None, "message": "No relevant cross-sell. Move to read-back."}
+    s.cross_sell = {"sku_id": pick["sku_id"], "accepted": None}
+    return {"ok": True, "suggestion": pick,
+            "message": "Suggest this once, briefly, with the reason. If declined, accept gracefully."}
+
+
+def record_cross_sell_response(s: CallSession, accepted: bool) -> dict:
+    if not s.cross_sell:
+        return {"ok": False, "error": "no_cross_sell", "message": "No cross-sell was offered."}
+    s.cross_sell["accepted"] = bool(accepted)
+    s.log("cross_sell_response", accepted=bool(accepted))
+    return {"ok": True}
+
+
+def schedule_callback(s: CallSession, when: str, reason: str = "") -> dict:
+    task = s.oms.add_task(s.call_id, s.retailer_id, "callback", {"when": when, "reason": reason})
+    s.outcome = s.outcome or "CALLBACK"
+    s.log("callback", when=when, reason=reason)
+    return {"ok": True, "task": task, "message": "Confirm the callback time to the retailer and close politely."}
+
+
+def log_complaint(s: CallSession, description: str) -> dict:
+    task = s.oms.add_task(s.call_id, s.retailer_id, "complaint",
+                          {"description": description, "escalated_to": "sales_representative"})
+    s.log("complaint", description=description)
+    return {"ok": True, "task": task,
+            "message": "Acknowledge and apologise. Say a sales representative will contact them about it. "
+                       "Do not promise refunds or credits. Ask if they still want to place today's order."}
+
+
+def escalate_to_human(s: CallSession, reason: str) -> dict:
+    task = s.oms.add_task(s.call_id, s.retailer_id, "escalation", {"reason": reason})
+    s.outcome = "ESCALATED" if not s.order_id else s.outcome
+    s.log("escalation", reason=reason)
+    return {"ok": True, "task": task,
+            "message": "Tell the retailer a sales representative will call them back. Do not obstruct."}
+
+
+def set_do_not_call(s: CallSession, reason: str = "") -> dict:
+    s.oms.add_task(s.call_id, s.retailer_id, "do_not_call", {"reason": reason})
+    s.store.retailer(s.retailer_id)["Do_Not_Call"] = True  # in-memory; production writes to CRM
+    s.outcome = "DNC"
+    s.log("do_not_call", reason=reason)
+    return {"ok": True, "message": "Apologise for the disturbance, confirm they will not be called again, end."}
+
+
+def log_market_insight(s: CallSession, kind: str, details: str) -> dict:
+    s.oms.add_insight(s.call_id, s.retailer_id, kind, {"details": details})
+    s.log("insight", kind=kind, details=details)
+    return {"ok": True, "message": "Noted. Thank them for the information; do not force an order."}
+
+
+def end_call(s: CallSession, outcome: str) -> dict:
+    outcome = outcome.upper()
+    if outcome not in OUTCOMES:
+        return {"ok": False, "error": "bad_outcome", "message": f"Outcome must be one of {sorted(OUTCOMES)}."}
+    if outcome == "ORDER_PLACED" and not s.order_id:
+        return {"ok": False, "error": "no_order", "message": "No order was confirmed in this call."}
+    s.outcome = s.outcome if s.outcome in ("DNC", "WRONG_PERSON") else outcome
+    s.oms.save_call(s.call_id, s.retailer_id, {"outcome": s.outcome, "order_id": s.order_id,
+                                                "events": s.events, "language": s.language})
+    s.log("call_ended", outcome=s.outcome)
+    return {"ok": True, "outcome": s.outcome}
+
+
+# ----------------------------------------------------------------------------- registry
+def _schema(name, description, props=None, required=None):
+    return {"type": "function", "function": {
+        "name": name, "description": description,
+        "parameters": {"type": "object", "properties": props or {}, "required": required or []}}}
+
+
+_SKU = {"type": "string", "description": "SKU_ID from search_products or the context card, e.g. P001"}
+_QTY = {"type": "integer", "description": "Exact quantity the retailer stated. Never estimate."}
+_UNIT = {"type": "string", "description": "Unit as the retailer said it: piece, dozen, litre, box..."}
+
+TOOL_SCHEMAS = [
+    _schema("verify_identity", "Record whether the person confirmed they are the named retailer/owner.",
+            {"confirmed": {"type": "boolean"}}, ["confirmed"]),
+    _schema("get_retailer_context", "Retailer profile, due products, suggested quantities, stock, cross-sell."),
+    _schema("search_products", "Find SKUs for what the retailer said. Pass only the product words, not quantity.",
+            {"query": {"type": "string"}}, ["query"]),
+    _schema("check_stock", "Distributor stock for a SKU.", {"sku_id": _SKU}, ["sku_id"]),
+    _schema("add_item", "Add units of a SKU to the order (adds to any existing quantity).",
+            {"sku_id": _SKU, "quantity": _QTY, "unit": _UNIT}, ["sku_id", "quantity"]),
+    _schema("update_item", "Set the quantity of a SKU already in the order (replaces old quantity).",
+            {"sku_id": _SKU, "quantity": _QTY, "unit": _UNIT}, ["sku_id", "quantity"]),
+    _schema("remove_item", "Remove a SKU from the order.", {"sku_id": _SKU}, ["sku_id"]),
+    _schema("read_back_order", "Get the full order with prices and total to read back before confirming."),
+    _schema("confirm_order", "Place the order. Only after read-back AND explicit retailer confirmation."),
+    _schema("offer_cross_sell", "Get the single cross-sell suggestion for this call (once only, after main order)."),
+    _schema("record_cross_sell_response", "Record if the retailer accepted the cross-sell.",
+            {"accepted": {"type": "boolean"}}, ["accepted"]),
+    _schema("schedule_callback", "Create a callback task.",
+            {"when": {"type": "string", "description": "Time the retailer asked for, e.g. 'today after 5 PM'"},
+             "reason": {"type": "string"}}, ["when"]),
+    _schema("log_complaint", "Record a complaint (e.g. wrong previous delivery); escalates to a human.",
+            {"description": {"type": "string"}}, ["description"]),
+    _schema("escalate_to_human", "Hand over to a human sales representative.",
+            {"reason": {"type": "string"}}, ["reason"]),
+    _schema("set_do_not_call", "Retailer asked not to be called again.", {"reason": {"type": "string"}}),
+    _schema("log_market_insight", "Record market information (competitor promotion, demand signal, "
+            "discount request, feedback).",
+            {"kind": {"type": "string", "enum": ["competitor_promotion", "demand_signal", "discount_request",
+                                                  "feedback", "other"]},
+             "details": {"type": "string"}}, ["kind", "details"]),
+    _schema("end_call", "End the call with its outcome.",
+            {"outcome": {"type": "string", "enum": sorted(OUTCOMES)}}, ["outcome"]),
+]
+
+TOOL_FUNCS = {
+    "verify_identity": verify_identity, "get_retailer_context": get_retailer_context,
+    "search_products": search_products, "check_stock": check_stock, "add_item": add_item,
+    "update_item": update_item, "remove_item": remove_item, "read_back_order": read_back_order,
+    "confirm_order": confirm_order, "offer_cross_sell": offer_cross_sell,
+    "record_cross_sell_response": record_cross_sell_response, "schedule_callback": schedule_callback,
+    "log_complaint": log_complaint, "escalate_to_human": escalate_to_human,
+    "set_do_not_call": set_do_not_call, "log_market_insight": log_market_insight, "end_call": end_call,
+}
+
+
+def call_tool(s: CallSession, name: str, args: dict) -> dict:
+    """Single entry point used by the agent loop. Bad names/args become errors, not crashes."""
+    fn = TOOL_FUNCS.get(name)
+    if fn is None:
+        return {"ok": False, "error": "unknown_tool", "message": f"No tool named {name}."}
+    try:
+        return fn(s, **(args or {}))
+    except TypeError as e:
+        return {"ok": False, "error": "bad_arguments", "message": str(e)}

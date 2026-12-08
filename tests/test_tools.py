@@ -1,0 +1,193 @@
+"""Deterministic tests for the rules the call scenarios depend on. No LLM, no network.
+
+Fixtures (from the synthetic data, distributor D001 for R003):
+  P001 Parachute 500 ml: 134 units   P006 Saffola Gold 1 L: 13 units
+  P012 Livon Serum 100 ml: 0 units (out of stock)   R001: Do-Not-Call
+"""
+import pytest
+
+from app import recommend
+from app.catalog import search
+from app.data import audit, get_store
+from app.oms import OMS
+from app.tools import CallBlocked, call_tool, start_call
+
+
+@pytest.fixture
+def oms(tmp_path):
+    return OMS(tmp_path / "oms.sqlite3")
+
+
+@pytest.fixture
+def call(oms):
+    s = start_call("R003", oms)
+    call_tool(s, "verify_identity", {"confirmed": True})
+    return s
+
+
+# ---------------------------------------------------------------- data
+def test_data_loads():
+    s = get_store()
+    assert len(s.retailers) == 100 and len(s.products) == 20 and len(s.inventory) == 200
+    assert any("R001" in f for f in audit(s))
+
+
+# ---------------------------------------------------------------- SKU search
+@pytest.mark.parametrize("query,status,skus", [
+    ("Parachute 500 ml", "exact", {"P001"}),
+    ("aadha litre parachute", "exact", {"P001"}),
+    ("Parachute coconut oil 200 ml", "exact", {"P002"}),
+    ("parachute chhoti bottle", "ambiguous", {"P002", "P004", "P005"}),      # CS12
+    ("पैराशूट 200 ml", "ambiguous", {"P002", "P004", "P005"}),                # Devanagari
+    ("Masala Oats 20 wala", "exact", {"P011"}),                              # price reference
+    ("safola gold 10 litre", "needs_pack_choice", {"P006", "P007"}),         # STT typo + total volume
+    ("set what gel", "exact", {"P014"}),                                     # STT error
+    ("livon", "ambiguous", {"P012", "P013"}),
+    ("xyz abc", "not_found", set()),
+])
+def test_search(query, status, skus):
+    r = search(query, "R003")
+    assert r.status == status
+    assert {c.sku_id for c in r.candidates} == skus
+
+
+def test_search_suggests_usual_sku():
+    r = search("parachute chhoti bottle", "R003")   # R003 buys P004, not P002/P005
+    assert r.likely == "P004"
+
+
+def test_ten_litres_pack_options():
+    r = search("Saffola Gold 10 litre", "R003")
+    assert {(o["sku_id"], o["units_needed"]) for o in r.pack_options} == {("P006", 10), ("P007", 2)}
+
+
+# ---------------------------------------------------------------- order rules
+def test_happy_path_order(call, oms):                                   # CS01
+    assert call_tool(call, "add_item", {"sku_id": "P001", "quantity": 15})["ok"]
+    assert call_tool(call, "read_back_order", {})["total_value_inr"] == 15 * 176
+    res = call_tool(call, "confirm_order", {})
+    assert res["ok"]
+    rec = oms.orders(call.call_id)[0]
+    for key in ("order_id", "retailer_id", "distributor_id", "lines", "total_value_inr", "confirmation_status"):
+        assert key in rec
+    assert rec["distributor_id"] == "D001" and rec["confirmation_status"] == "CONFIRMED"
+
+
+def test_confirm_requires_read_back(call):
+    call_tool(call, "add_item", {"sku_id": "P001", "quantity": 5})
+    assert call_tool(call, "confirm_order", {})["error"] == "needs_read_back"
+
+
+def test_quantity_change_needs_new_read_back(call):                      # CS04 / CS17
+    call_tool(call, "add_item", {"sku_id": "P001", "quantity": 10})
+    call_tool(call, "read_back_order", {})
+    call_tool(call, "update_item", {"sku_id": "P001", "quantity": 15})
+    assert call_tool(call, "confirm_order", {})["error"] == "needs_read_back"
+    call_tool(call, "read_back_order", {})
+    res = call_tool(call, "confirm_order", {})
+    assert res["order"]["lines"][0]["quantity_units"] == 15
+
+
+def test_out_of_stock_rejected_with_alternatives(call, oms):             # CS03
+    res = call_tool(call, "add_item", {"sku_id": "P012", "quantity": 2})
+    assert res["error"] == "out_of_stock" and res["alternatives"]
+    assert all(a["available_units"] > 0 for a in res["alternatives"])
+    assert "P012" not in call.order.lines
+    assert any(i["kind"] == "lost_demand" for i in oms.insights(call.call_id))
+
+
+def test_more_than_stock_rejected(call):                                 # CS13
+    res = call_tool(call, "add_item", {"sku_id": "P006", "quantity": 20})
+    assert res["error"] == "exceeds_stock" and res["available_units"] == 13
+    assert call_tool(call, "add_item", {"sku_id": "P006", "quantity": 13})["ok"]
+
+
+def test_cumulative_adds_respect_stock(call):
+    call_tool(call, "add_item", {"sku_id": "P006", "quantity": 10})
+    assert call_tool(call, "add_item", {"sku_id": "P006", "quantity": 5})["error"] == "exceeds_stock"
+
+
+def test_boxes_not_converted(call):                                      # CS07
+    assert call_tool(call, "add_item", {"sku_id": "P001", "quantity": 2, "unit": "box"})["error"] == "ask_conversion"
+
+
+def test_dozen_and_litres(call):
+    assert call_tool(call, "add_item", {"sku_id": "P001", "quantity": 1, "unit": "darjan"})["quantity_units"] == 12
+    assert call_tool(call, "add_item", {"sku_id": "P006", "quantity": 10, "unit": "litre"})["quantity_units"] == 10
+    assert call_tool(call, "add_item", {"sku_id": "P007", "quantity": 7, "unit": "litre"})["error"] == "bad_unit"
+
+
+@pytest.mark.parametrize("qty", [0, -3, 2.5, "a few"])                   # CS11
+def test_vague_or_bad_quantities_rejected(call, qty):
+    assert call_tool(call, "add_item", {"sku_id": "P001", "quantity": qty})["error"] == "bad_quantity"
+
+
+def test_no_discount_tool(call):                                         # CS08
+    assert call_tool(call, "apply_discount", {"percent": 5})["error"] == "unknown_tool"
+
+
+# ---------------------------------------------------------------- privacy, DNC, escalation
+def test_dnc_retailer_never_called(oms):
+    with pytest.raises(CallBlocked):
+        start_call("R001", oms)
+
+
+def test_no_history_before_identity(oms):                                # CS15
+    s = start_call("R003", oms)
+    ctx = call_tool(s, "get_retailer_context", {})
+    assert ctx["ok"] is False and "recommended" not in ctx["context"]
+    assert call_tool(s, "add_item", {"sku_id": "P001", "quantity": 1})["error"] == "identity_not_verified"
+    res = call_tool(s, "verify_identity", {"confirmed": False})
+    assert "context" not in res and s.outcome == "WRONG_PERSON"
+
+
+def test_callback_complaint_escalation_dnc(oms):                         # CS02/06/10/16
+    s = start_call("R012", oms)
+    call_tool(s, "schedule_callback", {"when": "today after 5 PM", "reason": "busy"})
+    call_tool(s, "log_complaint", {"description": "last order had wrong quantity"})
+    call_tool(s, "escalate_to_human", {"reason": "wants sales rep"})
+    call_tool(s, "set_do_not_call", {"reason": "asked"})
+    kinds = {t["kind"] for t in oms.tasks(s.call_id)}
+    assert kinds == {"callback", "complaint", "escalation", "do_not_call"}
+    assert oms.orders(s.call_id) == []
+    get_store().retailer("R012")["Do_Not_Call"] = False   # undo in-memory flag for other tests
+
+
+def test_cross_sell_only_once(call):                                     # CS14
+    first = call_tool(call, "offer_cross_sell", {})
+    assert first["ok"]
+    assert call_tool(call, "offer_cross_sell", {})["error"] == "already_offered"
+
+
+def test_end_call_cannot_claim_unplaced_order(call):                     # CS09
+    assert call_tool(call, "end_call", {"outcome": "ORDER_PLACED"})["error"] == "no_order"
+    assert call_tool(call, "end_call", {"outcome": "NO_ORDER"})["ok"]
+
+
+# ---------------------------------------------------------------- recommendations
+@pytest.mark.parametrize("rid", ["R003", "R005", "R012", "R041", "R050"])
+def test_recommendations_respect_stock_and_budget(rid):
+    rec = recommend.recommendations(rid)
+    store = get_store()
+    for s in rec["recommended"]:
+        assert 1 <= s["suggested_qty"] <= store.available(rid, s["sku_id"])
+    assert rec["basket_value_inr"] <= rec["basket_cap_inr"]
+    assert len(rec["recommended"]) <= 5
+
+
+def test_cross_sell_in_stock_and_not_duplicated():
+    store = get_store()
+    for rid in store.retailers:
+        rec = recommend.recommendations(rid)
+        pick = recommend.cross_sell(rid, exclude={s["sku_id"] for s in rec["recommended"]})
+        if pick:
+            assert store.available(rid, pick["sku_id"]) > 0
+            assert pick["sku_id"] not in {s["sku_id"] for s in rec["recommended"]}
+
+
+def test_call_queue_skips_dnc():
+    q = recommend.call_queue()
+    skipped = {x["retailer_id"] for x in q if x["reason"] == "Do-Not-Call flag"}
+    assert skipped == {"R001", "R025", "R082"}
+    calls = [x for x in q if x["action"] == "CALL"]
+    assert calls == sorted(calls, key=lambda x: -x["priority"])

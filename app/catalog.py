@@ -1,0 +1,284 @@
+"""SKU search: turns what a retailer says into real SKU IDs.
+
+The LLM is never allowed to invent a SKU code - it must call `search()`.
+
+Resolution order (cheapest first, same shape as the production design):
+  1. normalise text (lowercase, Devanagari brand words -> Latin)
+  2. detect brand (fuzzy, tolerant to speech-to-text errors) and product keywords
+  3. filter by size ("500 ml", "aadha litre"), relative size ("chhoti"), price ("20 wala")
+  4. detect total volume requests ("10 litre Saffola Gold") -> pack choice needed
+  5. attach stock at the retailer's distributor, rank what the retailer usually buys first
+Result status: exact | ambiguous | needs_pack_choice | not_found. The agent must ask
+whenever the status is not "exact" - it never guesses.
+"""
+from __future__ import annotations
+
+import difflib
+import re
+from dataclasses import dataclass, field
+
+from app.data import Store, get_store
+
+# ---------------------------------------------------------------------------
+# Vocabulary. In production these lists are data per region/language, not code.
+# ---------------------------------------------------------------------------
+DEVANAGARI_MAP = {
+    "पैराशूट": "parachute", "सफोला": "saffola", "सफ़ोला": "saffola", "लिवॉन": "livon",
+    "लिवोन": "livon", "सेट वेट": "set wet", "निहार": "nihar", "नारियल": "nariyal",
+    "तेल": "tel", "ओट्स": "oats", "मसाला": "masala", "शहद": "shahad", "हनी": "honey",
+    "गोल्ड": "gold", "एक्टिव": "active", "सीरम": "serum", "जेल": "gel", "डियो": "deo",
+    "क्रीम": "cream", "छोटा": "chhota", "छोटी": "chhoti", "बड़ा": "bada", "बड़ी": "badi",
+    "बोतल": "bottle", "लीटर": "litre", "आधा": "aadha", "वाला": "wala", "वाली": "wali",
+    "चमेली": "chameli", "एलोवेरा": "aloe",
+}
+
+BRANDS = {
+    "parachute": "Parachute", "saffola": "Saffola", "livon": "Livon",
+    "setwet": "Set Wet", "nihar": "Nihar",
+}
+
+# keyword -> words that must appear in the product name / category for a hit
+KEYWORDS = {
+    "gold": ["gold"], "active": ["active"], "oats": ["oats"], "masala": ["masala"],
+    "honey": ["honey"], "shahad": ["honey"], "peanut": ["peanut"], "butter": ["peanut"],
+    "serum": ["serum"], "gel": ["gel"], "deo": ["deodorant"], "deodorant": ["deodorant"],
+    "cream": ["hair cream"], "jasmine": ["jasmine"], "chameli": ["jasmine"],
+    "aloe": ["aloe"], "naturals": ["naturals"],
+    "nariyal": ["coconut oil"], "coconut": ["coconut oil"],
+    "tel": ["oil"], "oil": ["oil"], "cooking": ["edible oil"], "khana": ["edible oil"],
+}
+
+SMALL_WORDS = {"chhota", "chhoti", "chota", "choti", "small", "chhote"}
+BIG_WORDS = {"bada", "badi", "bade", "big", "large", "bigger"}
+LIQUID_WORDS = {"bottle", "botal"}
+SIZE_WORDS = {  # phrase -> (value, unit)
+    "aadha litre": (500, "ml"), "aadha liter": (500, "ml"), "half litre": (500, "ml"),
+    "half liter": (500, "ml"), "ek litre": (1000, "ml"), "ek liter": (1000, "ml"),
+    "one litre": (1000, "ml"), "one liter": (1000, "ml"), "paanch litre": (5000, "ml"),
+    "ek kilo": (1000, "g"), "aadha kilo": (500, "g"),
+}
+UNIT_RE = r"(ml|l|ltr|litre|liter|litres|liters|g|gm|gms|gram|grams|kg|kilo)"
+
+
+@dataclass
+class Candidate:
+    sku_id: str
+    name: str
+    pack_size: str
+    billing_price_inr: int
+    mrp_inr: int
+    available_units: int
+    stock_status: str
+    usually_buys: bool = False
+
+    def as_dict(self) -> dict:
+        return self.__dict__.copy()
+
+
+@dataclass
+class SearchResult:
+    status: str                       # exact | ambiguous | needs_pack_choice | not_found
+    query: str
+    candidates: list[Candidate] = field(default_factory=list)
+    likely: str | None = None         # SKU this retailer usually buys, if exactly one
+    pack_options: list[dict] = field(default_factory=list)  # for needs_pack_choice
+    message: str = ""
+
+    def as_dict(self) -> dict:
+        return {
+            "status": self.status, "query": self.query, "message": self.message,
+            "likely": self.likely, "pack_options": self.pack_options,
+            "candidates": [c.as_dict() for c in self.candidates],
+        }
+
+
+# ---------------------------------------------------------------------------
+def normalise(text: str) -> str:
+    t = text.lower()
+    for dev, lat in sorted(DEVANAGARI_MAP.items(), key=lambda kv: -len(kv[0])):
+        t = t.replace(dev, f" {lat} ")
+    t = t.replace("set wet", "setwet").replace("set what", "setwet").replace("set-wet", "setwet")
+    t = re.sub(r"(\d)\s*(ml|ltr|l|g|gm|kg)\b", r"\1 \2", t)  # "500ml" -> "500 ml"
+    t = re.sub(r"[^\w\s.]", " ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _size_to_base(value: float, unit: str) -> tuple[float, str]:
+    unit = unit.lower()
+    if unit in ("l", "ltr", "litre", "liter", "litres", "liters"):
+        return value * 1000, "ml"
+    if unit in ("kg", "kilo"):
+        return value * 1000, "g"
+    if unit in ("gm", "gms", "gram", "grams"):
+        return value, "g"
+    return value, unit
+
+
+def _parse_size(q: str) -> tuple[float, str] | None:
+    for phrase, size in SIZE_WORDS.items():
+        if phrase in q:
+            return size
+    m = re.search(rf"(\d+(?:\.\d+)?)\s*{UNIT_RE}\b", q)
+    if m:
+        return _size_to_base(float(m.group(1)), m.group(2))
+    return None
+
+
+def _parse_price(q: str) -> int | None:
+    m = re.search(r"(?:rs\.?\s*|₹\s*)?(\d+)\s*(?:wala|wali|wale|rupaye|rupee|rupees|rs)\b", q)
+    return int(m.group(1)) if m else None
+
+
+def _detect_brands(tokens: list[str]) -> set[str]:
+    found = set()
+    for tok in tokens:
+        match = difflib.get_close_matches(tok, BRANDS.keys(), n=1, cutoff=0.75)
+        if match:
+            found.add(BRANDS[match[0]])
+    return found
+
+
+def _keyword_hits(tokens: list[str]) -> list[list[str]]:
+    hits = []
+    for tok in tokens:
+        if tok in KEYWORDS:
+            hits.append(KEYWORDS[tok])
+        else:
+            m = difflib.get_close_matches(tok, KEYWORDS.keys(), n=1, cutoff=0.85)
+            if m and len(tok) > 3:
+                hits.append(KEYWORDS[m[0]])
+    return hits
+
+
+def search(query: str, retailer_id: str | None = None, store: Store | None = None) -> SearchResult:
+    store = store or get_store()
+    q = normalise(query)
+    tokens = q.split()
+    products = list(store.products.values())
+
+    brands = _detect_brands(tokens)
+    kw_hits = _keyword_hits(tokens)
+
+    # --- score products by brand + keywords -----------------------------------
+    def score(p: dict) -> int:
+        s = 0
+        if p["Brand"] in brands:
+            s += 2
+        name, category = p["Product_Name"].lower(), p["Category"].lower()
+        for needles in kw_hits:
+            if needles == ["oil"]:                      # generic "tel"/"oil": weak either way
+                s += 1 if ("oil" in name or "oil" in category) else 0
+            elif needles == ["edible oil"]:             # "cooking oil" names a category
+                s += 3 if "edible oil" in category else 0
+            elif any(n in name for n in needles):
+                s += 3          # word is in the product's own name: strong signal
+            elif any(n in category for n in needles):
+                s += 1          # only the category matches: weaker (variants rank lower)
+        return s
+
+    scored = [(score(p), p) for p in products]
+    best = max(s for s, _ in scored)
+    if best == 0:
+        # last resort: fuzzy on whole product names (handles odd STT output)
+        names = {p["Product_Name"].lower(): p for p in products}
+        close = difflib.get_close_matches(q, names.keys(), n=3, cutoff=0.6)
+        pool = [names[c] for c in close]
+    else:
+        pool = [p for s, p in scored if s == best]
+        # brand mentioned explicitly -> never leak other brands into the pool
+        if brands:
+            pool = [p for p in pool if p["Brand"] in brands] or pool
+
+    if not pool:
+        return SearchResult("not_found", query, message="No product matched. Ask the retailer to rephrase.")
+
+    # --- liquid hint -------------------------------------------------------------
+    if set(tokens) & LIQUID_WORDS:
+        pool = [p for p in pool if p["size_unit"] == "ml"] or pool
+
+    # --- explicit size / total volume -------------------------------------------
+    size = _parse_size(q)
+    price = _parse_price(q)
+    pack_options: list[dict] = []
+    if size is None and price is None:
+        # bare number ("parachute tel 500"): use it only if it matches a pack size
+        for n in re.findall(r"\b(\d+)\b", q):
+            as_size = [p for p in pool if p["size_value"] == int(n)]
+            if as_size:
+                pool = as_size
+                break
+    if size is None and price is not None:
+        # "500 wala": a size if some candidate has that size, else a price reference
+        as_size = [p for p in pool if p["size_value"] == price]
+        if as_size:
+            pool = as_size
+        else:
+            pool = [p for p in pool if abs(p["MRP_INR"] - price) <= max(5, 0.1 * price)] or []
+    elif size is not None:
+        value, unit = size
+        same = [p for p in pool if p["size_unit"] == unit and p["size_value"] == value]
+        if same:
+            pool = same
+        else:
+            # total volume, e.g. 10 litre: offer packs that divide it exactly
+            for p in pool:
+                if p["size_unit"] == unit and value % p["size_value"] == 0:
+                    pack_options.append({"sku_id": p["SKU_ID"], "pack_size": p["Pack_Size"],
+                                         "units_needed": int(value // p["size_value"])})
+            if not pack_options:
+                pool = []
+
+    # --- relative size -------------------------------------------------------------
+    if pool and not pack_options:
+        if set(tokens) & SMALL_WORDS:
+            smallest = min(p["size_value"] for p in pool)
+            pool = [p for p in pool if p["size_value"] == smallest]
+        elif set(tokens) & BIG_WORDS:
+            largest = max(p["size_value"] for p in pool)
+            pool = [p for p in pool if p["size_value"] == largest]
+
+    if not pool:
+        return SearchResult("not_found", query, message="No pack matches that size/price. Ask which pack size.")
+
+    # --- build candidates with stock + personal ranking ---------------------------
+    bought = set(store.history_for(retailer_id)) if retailer_id else set()
+    cands = []
+    for p in pool:
+        st = store.stock(retailer_id, p["SKU_ID"]) if retailer_id else {"Available_Stock_Units": 0, "Stock_Status": "unknown"}
+        cands.append(Candidate(
+            sku_id=p["SKU_ID"], name=p["Product_Name"], pack_size=p["Pack_Size"],
+            billing_price_inr=int(p["Distributor_Billing_Price_INR"]), mrp_inr=int(p["MRP_INR"]),
+            available_units=int(st["Available_Stock_Units"]), stock_status=st["Stock_Status"],
+            usually_buys=p["SKU_ID"] in bought,
+        ))
+    cands.sort(key=lambda c: (not c.usually_buys, c.available_units == 0, c.sku_id))
+
+    if pack_options:
+        return SearchResult("needs_pack_choice", query, cands, pack_options=pack_options,
+                            message="Retailer gave a total volume. Ask which pack size they want.")
+    if len(cands) == 1:
+        return SearchResult("exact", query, cands, likely=cands[0].sku_id)
+
+    usual = [c.sku_id for c in cands if c.usually_buys]
+    return SearchResult("ambiguous", query, cands, likely=usual[0] if len(usual) == 1 else None,
+                        message="Several products match. Ask the retailer which one"
+                                + (" - suggest the one they usually buy." if len(usual) == 1 else "."))
+
+
+def alternatives(retailer_id: str, sku_id: str, store: Store | None = None, limit: int = 3) -> list[dict]:
+    """In-stock substitutes: same category first, same brand preferred, closest size."""
+    store = store or get_store()
+    base = store.products[sku_id]
+    out = []
+    for p in store.products.values():
+        if p["SKU_ID"] == sku_id or p["Category"] != base["Category"]:
+            continue
+        avail = store.available(retailer_id, p["SKU_ID"])
+        if avail <= 0:
+            continue
+        rank = (p["Brand"] != base["Brand"], p["size_unit"] != base["size_unit"],
+                abs(p["size_value"] - base["size_value"]))
+        out.append((rank, {"sku_id": p["SKU_ID"], "name": p["display"], "available_units": avail,
+                           "billing_price_inr": int(p["Distributor_Billing_Price_INR"])}))
+    out.sort(key=lambda x: x[0])
+    return [o for _, o in out[:limit]]

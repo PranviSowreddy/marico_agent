@@ -1,0 +1,7 @@
+.env
+__pycache__/
+*.pyc
+oms.sqlite3
+call_queue.csv
+.venv/
+.pytest_cache/
