@@ -52,9 +52,14 @@ _LEAK = re.compile(r'\{\s*"\w+"\s*:|\bWe need to\b|<\|(channel|call|start|messag
 LEAK_RETRIES = 1  # same provider is retried this many times before moving on
 
 
+# English planning note glued in front of Indic speech, e.g. "We will greet and ask.नमस्ते..."
+_PLAN_NOTE = re.compile(r"^\s*(We|Let's|Let me|I will|I need|I should|Now|The user|The retailer)\b[^\u0900-\u0DFF]{0,200}?[.:]\s*[\u0900-\u0DFF]")
+
+
 def leaked(text: str) -> bool:
-    """Any JSON object or snake_case call in speech means a tool call went into the text."""
-    return bool(_LEAK.search(text or ""))
+    """Any JSON object or snake_case call in speech means a tool call went into the text;
+    an English planning note in front of Indic-script speech is leaked reasoning."""
+    return bool(_LEAK.search(text or "") or _PLAN_NOTE.search(text or ""))
 
 
 _clients: dict[str, OpenAI] = {}

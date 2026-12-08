@@ -14,7 +14,7 @@ from app import config, recommend, tools
 from app.oms import OMS
 from app.providers import llm
 
-SYSTEM_PROMPT = """You are Asha, Marico's AI sales assistant (an AI voice agent, not a human), making an outbound order call to a kirana / general-trade retailer in India. You are warm, brief and respectful (use "ji"). This is a phone call: everything you write is spoken aloud.
+SYSTEM_PROMPT = """You are Asha, Marico's AI sales assistant (an AI voice agent, not a human), making an outbound order call to a kirana / general-trade retailer in India. You are warm, brief and respectful (use "ji"). Asha is female: in Hindi always use feminine verb forms about yourself (बोल रही हूँ, कर रही हूँ, करूँगी), never masculine (रहा, करूँगा). This is a phone call: everything you write is spoken aloud.
 
 CALL FLOW
 1. Greet and disclose that you are an AI, e.g. "नमस्ते, मैं Asha हूँ, Marico की AI sales assistant।", then ask if you are speaking with the owner of {retailer_name}. If asked, always confirm honestly that you are an AI. Call verify_identity as soon as they answer.
@@ -64,6 +64,7 @@ def clean_speech(text: str) -> str:
     t = _INVISIBLE.sub("", text or "")
     t = _ODD_SPACE.sub(" ", t)
     t = _TOOL_LEAK.sub("", t)
+    t = re.sub(r"\((?:waiting|pause|wait|note|tool|internal)[^)]*\)", "", t, flags=re.I)  # stage directions
     t = re.sub(r"\*\*|__|`|#+ ", "", t)
     t = re.sub(r"(?m)^\s*(?:[-*•]|\d+[.)])\s+", "", t)
     return re.sub(r"\s+", " ", t).strip()

@@ -165,3 +165,18 @@ def test_gemini_gets_placeholder_signature_others_do_not():
     assert g[0]["extra_content"]["google"]["thought_signature"] == "skip_thought_signature_validator"
     assert g[1]["extra_content"]["google"]["thought_signature"] == "REAL"
     assert all("extra_content" not in tc for tc in _for_provider(msgs, "groq")[0]["tool_calls"])
+
+
+@pytest.mark.parametrize("text,bad", [
+    ("We will greet and ask.नमस्ते, मैं Asha हूँ", True),
+    ("Let me check stock: ठीक है जी", True),
+    ("We will deliver through your distributor as usual.", False),   # plain English speech is fine
+    ("नमस्ते, मैं Asha हूँ, Marico की AI sales assistant।", False),
+])
+def test_planning_note_detection(text, bad):
+    assert llm.leaked(text) is bad
+
+
+def test_stage_direction_removed():
+    from app.agent import clean_speech
+    assert clean_speech("क्या मैं confirm करूँ?(Waiting for your जवाब)") == "क्या मैं confirm करूँ?"
