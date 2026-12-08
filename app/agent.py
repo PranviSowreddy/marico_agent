@@ -146,6 +146,9 @@ class Agent:
             if not reply.tool_calls:
                 text = clean_speech(reply.content)
                 self._emit("agent_said", text=text)
+                if reply.wants_end:
+                    self.session.log("auto_end", reason="end_call written in speech")
+                    self.hangup()
                 return text
             for tc in reply.tool_calls:
                 result = self._run_tool(tc)
@@ -154,7 +157,8 @@ class Agent:
         return ""  # unreachable: the last round has no tools, so the model must speak
 
     def hangup(self) -> str:
-        """The retailer hung up (or the line dropped): close the call with an honest outcome."""
+        """Close the call with an outcome decided in code: the retailer hung up, the line dropped,
+        or the model said goodbye without calling end_call. ORDER_PLACED only if an order was saved."""
         if not self.ended:
             s = self.session
             outcome = "ORDER_PLACED" if s.order_id else (s.outcome or "NO_ORDER")

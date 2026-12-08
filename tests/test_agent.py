@@ -235,3 +235,25 @@ def test_hangup_closes_call_honestly(oms):
     call_tool(a.session, "add_item", {"sku_id": "P001", "quantity": 5})
     assert a.hangup() == "NO_ORDER" and a.ended     # unconfirmed lines are not an order
     assert oms.orders(a.session.call_id) == []
+
+
+def test_trailing_end_call_is_honoured_other_leaks_are_not(monkeypatch):
+    from types import SimpleNamespace as N
+
+    def client(text):
+        return N(chat=N(completions=N(create=lambda **_: N(
+            choices=[N(message=N(content=text, tool_calls=None))], usage=None))))
+    monkeypatch.setattr(llm, "_client", lambda p: client("धन्यवाद जी, आपका दिन शुभ हो!\n\n(end_call"))
+    r = llm.chat([{"role": "user", "content": "x"}], only="groq")
+    assert r.wants_end and r.content == "धन्यवाद जी, आपका दिन शुभ हो!"
+    monkeypatch.setattr(llm, "_client", lambda p: client('ok {"confirm_order": {}} end_call'))
+    with pytest.raises(llm.AllProvidersFailed):
+        llm.chat([{"role": "user", "content": "x"}], only="groq")
+
+
+def test_written_end_call_closes_call_with_code_outcome(oms):
+    def chat(messages, tools=None, **_):
+        return LLMReply("धन्यवाद जी!", [], "fake", "fake", wants_end=True)
+    a = Agent("R003", oms, chat=chat)
+    assert a.respond("bas, kuch nahi chahiye") == "धन्यवाद जी!"
+    assert a.ended and a.session.outcome == "NO_ORDER"

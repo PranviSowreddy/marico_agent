@@ -30,6 +30,7 @@ class LLMReply:
     completion_tokens: int = 0
     latency_s: float = 0.0
     errors: list[str] = field(default_factory=list)  # failures of earlier providers
+    wants_end: bool = False   # speech ended with a written "end_call": code closes the call
 
     def as_message(self) -> dict:
         """Provider-neutral assistant message to append to the history."""
@@ -65,6 +66,19 @@ def _tool_names() -> re.Pattern:
         from app.tools import TOOL_FUNCS  # late import: tools does not depend on providers
         _TOOL_NAMES = re.compile(r"\b(" + "|".join(TOOL_FUNCS) + r")\b")
     return _TOOL_NAMES
+
+
+_END_CALL_TAIL = re.compile(r"[\s(\[*`]*\bend_call\b.*$", re.S)
+
+
+def _trailing_end_call(text: str | None) -> str | None:
+    """If text is clean speech followed only by a written end_call, return the speech part.
+    Ending a call is low-risk and its outcome is decided in code, so this one leak is honoured."""
+    m = _END_CALL_TAIL.search(text or "")
+    if not m:
+        return None
+    speech = text[:m.start()].strip()
+    return speech if speech and not leaked(speech) else None
 
 
 def leaked(text: str) -> bool:
@@ -152,13 +166,16 @@ def _try(p, client, messages, tools, temperature, errors) -> LLMReply | None:
                  for tc in (m.tool_calls or [])]
         if not calls and not (m.content or "").strip():
             raise ValueError("no content and no tool calls")
+        wants_end = False
+        if not calls and (closing := _trailing_end_call(m.content)) is not None:
+            m.content, wants_end = closing, True   # goodbye + written end_call: safe to honour
         if leaked(m.content):
             errors.append(f"{p['name']}: leak: tool call/reasoning in text: {m.content[:80]!r}")
             return None
         u = resp.usage
         return LLMReply(m.content or "", calls, p["name"], p["model"],
                         getattr(u, "prompt_tokens", 0) or 0, getattr(u, "completion_tokens", 0) or 0,
-                        round(time.monotonic() - t0, 2), errors)
+                        round(time.monotonic() - t0, 2), errors, wants_end)
     except Exception as e:  # noqa: BLE001 - any failure means "try the next provider"
         errors.append(f"{p['name']}: {type(e).__name__}: {str(e)[:200]}")
         return None

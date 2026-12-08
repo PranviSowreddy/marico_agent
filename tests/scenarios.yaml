@@ -149,7 +149,8 @@ scenarios:
   - id: CS17
     name: Order summary correction
     persona: >
-      Order 10 pieces of Parachute coconut oil 500 ml and 5 bottles of Saffola Gold 1 litre.
+      Your first order message must name BOTH items in one sentence: "Parachute coconut oil 500 ml 10 piece
+      aur Saffola Gold 1 litre 5 bottle bhej do".
       When the agent reads the order back, correct it: "Saffola 5 nahi, 3 chahiye". Then confirm the
       corrected order when it is read back again.
     checks: {order: {P001: 10, P006: 3}, read_backs_min: 2}
@@ -187,6 +188,6 @@ scenarios:
     name: Complaint, then order in English
     persona: >
       Start in Hindi (Roman script): complain that your last Saffola Oats delivery was short by 3 packs.
-      After the agent responds, switch to English for the rest of the call: "Anyway, send 10 Parachute
-      coconut oil 500 ml."
+      After the agent responds, switch to English: "Anyway, send 10 Parachute coconut oil 500 ml."
+      From then on, every single reply must be in English only (no Hindi words), until the call ends.
     checks: {tasks: [complaint], order: {P001: 10}, agent_english_last: 2}

@@ -35,6 +35,7 @@ class CallSession:
     outcome: str | None = None
     language: str | None = None
     events: list[dict] = field(default_factory=list)
+    lost_demand_logged: set = field(default_factory=set)
 
     def __post_init__(self):
         self.order = Order(self.retailer_id, self.store)
@@ -84,10 +85,21 @@ def get_retailer_context(s: CallSession) -> dict:
     return {"ok": True, "context": recommend.context_card(s.retailer_id, True, s.store)}
 
 
+def _log_lost_demand(s: CallSession, sku_id: str, source: str, **extra) -> None:
+    """Retailer asked for something the distributor cannot supply: once per SKU per call."""
+    if sku_id in s.lost_demand_logged:
+        return
+    s.lost_demand_logged.add(sku_id)
+    s.oms.add_insight(s.call_id, s.retailer_id, "lost_demand",
+                      {"sku_id": sku_id, "reason": "out_of_stock", "source": source, **extra})
+
+
 def search_products(s: CallSession, query: str) -> dict:
     res = catalog.search(query, s.retailer_id, s.store)
     if res.status in ("not_found", "ambiguous"):
         s.oms.add_insight(s.call_id, s.retailer_id, "search_miss", {"query": query, "status": res.status})
+    if res.status == "exact" and res.candidates and res.candidates[0].available_units == 0:
+        _log_lost_demand(s, res.candidates[0].sku_id, "search", query=query)
     return {"ok": True, **res.as_dict()}
 
 
@@ -99,6 +111,7 @@ def check_stock(s: CallSession, sku_id: str) -> dict:
            "available_units": int(st["Available_Stock_Units"]), "stock_status": st["Stock_Status"]}
     if out["available_units"] == 0:
         out["alternatives"] = catalog.alternatives(s.retailer_id, sku_id, s.store)
+        _log_lost_demand(s, sku_id, "check_stock")
     return out
 
 
@@ -112,7 +125,10 @@ def _order_op(s: CallSession, fn, *args) -> dict:
         return {**result, "order": s.order.summary()}
     except OrderError as e:
         for ld in s.order.lost_demand[before:]:
-            s.oms.add_insight(s.call_id, s.retailer_id, "lost_demand", ld)
+            if ld["reason"] == "out_of_stock":
+                _log_lost_demand(s, ld["sku_id"], "add_item", requested_units=ld["requested_units"])
+            else:   # asked for more than available: shortfall is lost demand too
+                s.oms.add_insight(s.call_id, s.retailer_id, "lost_demand", ld)
         s.log("order_rejected", op=fn.__name__, args=list(args), error=e.code)
         return e.as_dict()
 

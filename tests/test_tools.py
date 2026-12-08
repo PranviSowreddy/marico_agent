@@ -228,3 +228,18 @@ def test_replenishment_cross_sell_uses_last_order_rule():
             assert pick["suggested_qty"] == min(sig["suggested_qty"], store.available(rid, pick["sku_id"]))
             checked += 1
     assert checked > 0
+
+
+def test_second_confirm_says_already_confirmed(call):
+    call_tool(call, "add_item", {"sku_id": "P001", "quantity": 10})
+    call_tool(call, "read_back_order", {})
+    assert call_tool(call, "confirm_order", {})["ok"]
+    assert call_tool(call, "confirm_order", {})["error"] == "already_confirmed"
+
+
+def test_oos_logged_once_from_search_stock_or_add(call, oms):
+    call_tool(call, "search_products", {"query": "Livon Serum 100 ml"})
+    call_tool(call, "check_stock", {"sku_id": "P012"})
+    call_tool(call, "add_item", {"sku_id": "P012", "quantity": 5})
+    lost = [i for i in oms.insights(call.call_id) if i["kind"] == "lost_demand"]
+    assert len(lost) == 1 and lost[0]["sku_id"] == "P012"

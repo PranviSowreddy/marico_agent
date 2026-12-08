@@ -145,6 +145,8 @@ class Order:
                 "message": "Read every line and the total to the retailer, then ask for explicit confirmation."}
 
     def confirm(self) -> dict:
+        if self.state == "CONFIRMED":
+            raise OrderError("already_confirmed", "The order is already confirmed. Thank the retailer and end the call.")
         if self.state != "READ_BACK" or self._readback_hash != self._hash():
             raise OrderError("needs_read_back", "Read back the full current order before confirming.")
         self.state = "CONFIRMED"
