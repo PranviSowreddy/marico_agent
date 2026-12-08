@@ -63,6 +63,10 @@ def _need_identity(s: CallSession) -> dict | None:
 
 
 def verify_identity(s: CallSession, confirmed: bool) -> dict:
+    if s.outcome == "WRONG_PERSON":
+        # Privacy first: once someone said they are not the retailer, the call cannot be unlocked.
+        return {"ok": False, "error": "identity_declined",
+                "message": "This person already said they are not the retailer. Share nothing and end the call."}
     s.identity_checked = True
     s.identity_verified = bool(confirmed)
     s.log("identity", confirmed=bool(confirmed))

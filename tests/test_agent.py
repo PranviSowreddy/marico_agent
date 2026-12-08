@@ -1,0 +1,167 @@
+"""Agent loop + provider fallback, with a scripted fake LLM (no network)."""
+import json
+
+import pytest
+
+from app import config
+from app.agent import Agent
+from app.oms import OMS
+from app.providers import llm
+from app.providers.llm import LLMReply
+
+
+def call(name, **args):
+    return {"id": f"c_{name}", "name": name, "arguments": json.dumps(args)}
+
+
+def scripted(*steps):
+    """Fake chat(): returns each step in turn; a step is a str (speech) or a list of tool calls."""
+    it = iter(steps)
+    seen = []
+
+    def chat(messages, tools=None, **_):
+        seen.append({"tools": bool(tools), "messages": list(messages)})
+        step = next(it)
+        if isinstance(step, str):
+            return LLMReply(step, [], "fake", "fake")
+        return LLMReply("", step, "fake", "fake", 10, 5)
+    chat.seen = seen
+    return chat
+
+
+@pytest.fixture
+def oms(tmp_path):
+    return OMS(tmp_path / "oms.sqlite3")
+
+
+def test_full_order_through_agent_loop(oms):
+    chat = scripted(
+        "Namaste ji, Marico se Asha. Kya main Friends Provisions se baat kar rahi hoon?",
+        [call("verify_identity", confirmed=True)], "Dhanyavaad ji. Do minute hain?",
+        [call("add_item", sku_id="P001", quantity=10)],
+        [call("update_item", sku_id="P001", quantity=15)],
+        [call("read_back_order")], "Parachute 500 ml, 15 piece. Confirm karun?",
+        [call("confirm_order")], [call("end_call", outcome="ORDER_PLACED")], "Dhanyavaad!",
+    )
+    a = Agent("R003", oms, chat=chat)
+    a.opening()
+    a.respond("haan ji")
+    a.respond("10 Parachute 500... nahi, 15 kar do")
+    a.respond("haan confirm")
+    assert a.ended and a.session.outcome == "ORDER_PLACED"
+    [order] = oms.orders(a.session.call_id)
+    assert order["lines"][0]["quantity_units"] == 15
+    assert a.usage["llm_calls"] == 10
+
+
+def test_tool_error_is_fed_back_not_raised(oms):
+    chat = scripted([call("add_item", sku_id="P001", quantity=5)], "Pehle confirm kijiye aap kaun hain.")
+    a = Agent("R003", oms, chat=chat)
+    a.respond("5 Parachute bhej do")
+    tool_msg = [m for m in a.messages if m["role"] == "tool"][0]
+    assert json.loads(tool_msg["content"])["error"] == "identity_not_verified"
+    assert not oms.orders(a.session.call_id)
+
+
+def test_malformed_arguments_become_error(oms):
+    bad = {"id": "x", "name": "search_products", "arguments": "{not json"}
+    a = Agent("R003", oms, chat=scripted([bad], "Sorry ji, phir se boliye?"))
+    assert a.respond("parachute") == "Sorry ji, phir se boliye?"
+    assert "bad_arguments" in [m for m in a.messages if m["role"] == "tool"][0]["content"]
+
+
+def test_tool_rounds_are_capped(oms):
+    steps = [[call("check_stock", sku_id="P001")]] * config.MAX_TOOL_ROUNDS + ["Stock hai ji."]
+    chat = scripted(*steps)
+    a = Agent("R003", oms, chat=chat)
+    assert a.respond("stock?") == "Stock hai ji."
+    assert chat.seen[-1]["tools"] is False  # last round forced to speak
+
+
+def test_dnc_retailer_never_reaches_llm(oms):
+    from app.tools import CallBlocked
+    with pytest.raises(CallBlocked):
+        Agent("R001", oms, chat=scripted())
+
+
+def test_provider_fallback(monkeypatch):
+    class Boom:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(**_): raise RuntimeError("429 rate limited")
+
+    class OK:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(**kw):
+                    from types import SimpleNamespace as N
+                    return N(choices=[N(message=N(content="hi", tool_calls=None))],
+                             usage=N(prompt_tokens=3, completion_tokens=1))
+
+    fake = {"openrouter": Boom, "groq": None, "gemini": OK}
+    monkeypatch.setattr(llm, "_client", lambda p: fake[p["name"]])
+    r = llm.chat([{"role": "user", "content": "x"}])
+    assert r.provider == "gemini" and r.content == "hi"
+    assert len(r.errors) == 2 and "429" in r.errors[0]
+
+
+def test_clean_speech():
+    from app.agent import clean_speech
+    raw = "**Parachute** 500 ml​​, 15 pieces.\n- total 2,640 rupees *end_call(ORDER_PLACED)*"
+    assert clean_speech(raw) == "Parachute 500 ml, 15 pieces. total 2,640 rupees"
+
+
+def test_opening_has_no_tools(oms):
+    chat = scripted("Namaste ji, kya main Friends Provisions se baat kar rahi hoon?")
+    a = Agent("R003", oms, chat=chat)
+    a.opening()
+    assert chat.seen[0]["tools"] is False and not a.session.identity_checked
+
+
+def test_identity_cannot_be_unlocked_after_no(oms):
+    from app.tools import call_tool, start_call
+    s = start_call("R003", oms)
+    call_tool(s, "verify_identity", {"confirmed": False})
+    assert call_tool(s, "verify_identity", {"confirmed": True})["error"] == "identity_declined"
+    assert call_tool(s, "get_retailer_context", {})["ok"] is False
+
+
+def test_leaked_tool_text_falls_back(monkeypatch):
+    from types import SimpleNamespace as N
+
+    def client(text):
+        return N(chat=N(completions=N(create=lambda **_: N(
+            choices=[N(message=N(content=text, tool_calls=None))], usage=None))))
+    fake = {"openrouter": client('ok. { "tool": "add_item", "arguments": {} }'),
+            "groq": client("Theek hai ji."), "gemini": None}
+    monkeypatch.setattr(llm, "_client", lambda p: fake[p["name"]])
+    monkeypatch.delenv("LLM_ONLY", raising=False)
+    r = llm.chat([{"role": "user", "content": "x"}])
+    assert r.provider == "groq" and "leaked" in r.errors[0]
+
+
+def test_all_providers_down_does_not_crash(oms):
+    def down(*a, **k):
+        raise llm.AllProvidersFailed("all 429")
+    a = Agent("R003", oms, chat=down)
+    assert "दोबारा" in a.respond("hello")
+    assert [m["role"] for m in a.messages[-2:]] == ["user", "assistant"]  # history stays consistent
+
+
+def test_llm_only_list(monkeypatch):
+    monkeypatch.setenv("LLM_ONLY", "groq,gemini")
+    assert [p["name"] for p in llm.providers()] == ["groq", "gemini"]
+
+
+def test_gemini_gets_placeholder_signature_others_do_not():
+    from app.providers.llm import _for_provider
+    msgs = [{"role": "assistant", "content": "", "tool_calls": [
+        {"id": "a", "type": "function", "function": {"name": "x", "arguments": "{}"}},
+        {"id": "b", "type": "function", "function": {"name": "y", "arguments": "{}"},
+         "extra_content": {"google": {"thought_signature": "REAL"}}}]}]
+    g = _for_provider(msgs, "gemini")[0]["tool_calls"]
+    assert g[0]["extra_content"]["google"]["thought_signature"] == "skip_thought_signature_validator"
+    assert g[1]["extra_content"]["google"]["thought_signature"] == "REAL"
+    assert all("extra_content" not in tc for tc in _for_provider(msgs, "groq")[0]["tool_calls"])

@@ -1,8 +1,8 @@
 pandas>=2.2
 openpyxl>=3.1
 pytest>=8.0
-# added in M2/M4:
-# openai>=1.40        (Groq is OpenAI-compatible)
-# google-genai>=1.0   (Gemini fallback)
+openai>=1.40          # OpenRouter, Groq and Gemini all via OpenAI-compatible APIs
+python-dotenv>=1.0
+# added in M4:
 # sarvamai
 # fastapi uvicorn[standard] python-dotenv edge-tts

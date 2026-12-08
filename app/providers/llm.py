@@ -1,0 +1,133 @@
+"""LLM adapter: one chat() call, providers tried in order from config.LLM_PROVIDERS.
+
+OpenRouter, Groq and Gemini all expose OpenAI-compatible chat completions, so a single
+client type covers them. A provider is skipped if its key is missing; on any API error
+(429, 5xx, timeout, bad response) the next provider is tried.
+"""
+from __future__ import annotations
+
+import os
+import re
+import time
+import uuid
+from dataclasses import dataclass, field
+
+from dotenv import load_dotenv
+from openai import OpenAI
+
+from app import config
+
+load_dotenv(config.ROOT / ".env")
+
+
+@dataclass
+class LLMReply:
+    content: str
+    tool_calls: list[dict]          # [{"id", "name", "arguments" (json str)}]
+    provider: str
+    model: str
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    latency_s: float = 0.0
+    errors: list[str] = field(default_factory=list)  # failures of earlier providers
+
+    def as_message(self) -> dict:
+        """Provider-neutral assistant message to append to the history."""
+        msg: dict = {"role": "assistant", "content": self.content or ""}
+        if self.tool_calls:
+            msg["tool_calls"] = [{"id": tc["id"], "type": "function",
+                                  "function": {"name": tc["name"], "arguments": tc["arguments"]},
+                                  **({"extra_content": tc["extra_content"]} if tc.get("extra_content") else {})}
+                                 for tc in self.tool_calls]
+        return msg
+
+
+class AllProvidersFailed(RuntimeError):
+    pass
+
+
+# Some gpt-oss hosts leak tool calls or reasoning into the text instead of real tool_calls,
+# and then invent the retailer's answers. Such a reply is rejected and the next provider tried.
+_LEAK = re.compile(r'\{\s*"(tool|ok|sku_id|arguments)"\s*:|\bWe need to\b|<\|(channel|call|start)\|>')
+
+
+def leaked(text: str) -> bool:
+    return bool(_LEAK.search(text or ""))
+
+
+_clients: dict[str, OpenAI] = {}
+
+
+def _client(p: dict) -> OpenAI | None:
+    key = os.getenv(p["key_env"])
+    if not key:
+        return None
+    if p["name"] not in _clients:
+        _clients[p["name"]] = OpenAI(base_url=p["base_url"], api_key=key,
+                                     timeout=config.LLM_TIMEOUT_S, max_retries=0)
+    return _clients[p["name"]]
+
+
+# Gemini 3 requires a thought signature on every earlier tool call. Calls made by another
+# provider have none, so they get Google's documented placeholder; Gemini's own are kept.
+_GEMINI_PLACEHOLDER = {"google": {"thought_signature": "skip_thought_signature_validator"}}
+
+
+def _for_provider(messages: list[dict], name: str) -> list[dict]:
+    out = []
+    for m in messages:
+        if m.get("tool_calls"):
+            calls = []
+            for tc in m["tool_calls"]:
+                tc = {k: v for k, v in tc.items() if k != "extra_content" or name == "gemini"}
+                if name == "gemini" and "extra_content" not in tc:
+                    tc["extra_content"] = _GEMINI_PLACEHOLDER
+                calls.append(tc)
+            m = {**m, "tool_calls": calls}
+        out.append(m)
+    return out
+
+
+def providers(only: str | None = None) -> list[dict]:
+    """only= names in order, or LLM_ONLY in the environment (e.g. LLM_ONLY=groq,gemini = free dev runs)."""
+    only = only or os.getenv("LLM_ONLY") or ""
+    names = [n.strip() for n in only.split(",") if n.strip()]
+    return [p for n in names for p in config.LLM_PROVIDERS if p["name"] == n] if names \
+        else list(config.LLM_PROVIDERS)
+
+
+def chat(messages: list[dict], tools: list[dict] | None = None, only: str | None = None,
+         temperature: float | None = None) -> LLMReply:
+    errors = []
+    for p in providers(only):
+        client = _client(p)
+        if client is None:
+            errors.append(f"{p['name']}: no {p['key_env']} in .env")
+            continue
+        t0 = time.monotonic()
+        try:
+            kwargs = dict(model=p["model"], messages=_for_provider(messages, p["name"]),
+                          temperature=config.LLM_TEMPERATURE if temperature is None else temperature)
+            if tools:
+                kwargs["tools"] = tools
+            if p.get("extra_body"):
+                kwargs["extra_body"] = p["extra_body"]
+            resp = client.chat.completions.create(**kwargs)
+            if not resp.choices:
+                raise ValueError("empty response")
+            m = resp.choices[0].message
+            calls = [{"id": tc.id or f"call_{uuid.uuid4().hex[:8]}", "name": tc.function.name,
+                      "arguments": tc.function.arguments or "{}",
+                      "extra_content": (getattr(tc, "model_extra", None) or {}).get("extra_content")}
+                     for tc in (m.tool_calls or [])]
+            if not calls and not (m.content or "").strip():
+                raise ValueError("no content and no tool calls")
+            if leaked(m.content):
+                raise ValueError(f"tool call/reasoning leaked into text: {m.content[:80]!r}")
+            u = resp.usage
+            return LLMReply(m.content or "", calls, p["name"], p["model"],
+                            getattr(u, "prompt_tokens", 0) or 0, getattr(u, "completion_tokens", 0) or 0,
+                            round(time.monotonic() - t0, 2), errors)
+        except Exception as e:  # noqa: BLE001 - any failure means "try the next provider"
+            errors.append(f"{p['name']}: {type(e).__name__}: {str(e)[:200]}")
+    raise AllProvidersFailed("; ".join(errors))

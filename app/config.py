@@ -27,3 +27,25 @@ CROSS_SELL_TRIAL_UNITS = 3
 
 # Cap on due_ratio when ranking whom to call (see data audit: cycles vs days-since mismatch).
 URGENCY_CAP = 2.0
+
+# ----------------------------------------------------------------------------- LLM providers
+# Tried in order; on an error/429/timeout the next one is used. All three speak the OpenAI
+# chat-completions format, so one client handles them. Keys are read from .env.
+LLM_PROVIDERS = [
+    {"name": "openrouter", "base_url": "https://openrouter.ai/api/v1",
+     "key_env": "OPENROUTER_API_KEY", "model": "openai/gpt-oss-120b",
+     "extra_body": {"reasoning": {"effort": "low"},
+                    # Tested 8 Dec: Crusoe and Together ignored tool results; these three were correct.
+                    "provider": {"order": ["cerebras", "deepinfra", "baseten"], "allow_fallbacks": False}}},
+    {"name": "groq", "base_url": "https://api.groq.com/openai/v1",
+     "key_env": "GROQ_API_KEY", "model": "openai/gpt-oss-120b",
+     "extra_body": {"reasoning_effort": "low"}},
+    {"name": "gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+     "key_env": "GEMINI_API_KEY", "model": "gemini-3.5-flash-lite", "extra_body": {}},
+]
+# The simulated retailer in the scenario harness (M3) uses the free Gemini key.
+HARNESS_RETAILER_PROVIDER = "gemini"
+
+LLM_TIMEOUT_S = 30
+LLM_TEMPERATURE = 0.3
+MAX_TOOL_ROUNDS = 5  # tool-call rounds allowed per retailer turn before forcing a reply

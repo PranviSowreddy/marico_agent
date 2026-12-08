@@ -180,9 +180,13 @@ def context_card(retailer_id: str, verified: bool, store: Store | None = None) -
         "purchase_cycle_days": int(r["Purchase_Frequency_Days"]),
         "typical_order_value_inr": int(r["Typical_Order_Value_INR"]),
         "preferred_brands": r["Preferred_Brands"],
-        "recommended": [{k: s[k] for k in ("sku_id", "name", "last_qty", "previous_qty", "suggested_qty",
-                                            "available_units", "stock_status", "unit_price_inr",
-                                            "days_since_last_order")} for s in rec["recommended"]],
+        # Field names are spelled out so the LLM cannot confuse last order, suggestion and stock.
+        "recommended": [{"sku_id": s["sku_id"], "name": s["name"],
+                         "last_order_units": s["last_qty"], "order_before_last_units": s["previous_qty"],
+                         "days_since_last_order": s["days_since_last_order"],
+                         "suggest_units": s["suggested_qty"], "distributor_stock_units": s["available_units"],
+                         "stock_status": s["stock_status"], "price_per_unit_inr": s["unit_price_inr"]}
+                        for s in rec["recommended"]],
         "due_but_out_of_stock": [{"sku_id": s["sku_id"], "name": s["name"], "alternatives": s["alternatives"]}
                                  for s in rec["due_but_out_of_stock"]],
         "cross_sell": xs,

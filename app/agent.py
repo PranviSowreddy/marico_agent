@@ -1,0 +1,149 @@
+"""The conversational agent: system prompt + LLM <-> tool loop for one call.
+
+The LLM decides what to say and which tool to call; tools.py enforces every business
+rule. If the LLM tries something invalid, the tool returns ok=False with a message and
+the LLM gets another round to recover.
+"""
+from __future__ import annotations
+
+import json
+import re
+from typing import Callable
+
+from app import config, recommend, tools
+from app.oms import OMS
+from app.providers import llm
+
+SYSTEM_PROMPT = """You are Asha, a Marico sales representative making an outbound order call to a kirana / general-trade retailer in India. You are warm, brief and respectful (use "ji"). This is a phone call: everything you write is spoken aloud.
+
+CALL FLOW
+1. Greet, say you are calling from Marico, and ask if you are speaking with someone from {retailer_name}. Call verify_identity as soon as they answer (confirmed=false if it is the wrong shop/person; then apologise and end the call with end_call(WRONG_PERSON) without revealing anything about the retailer).
+2. Once verified you get the context card. Ask if they have two minutes. If busy, offer a callback (schedule_callback with the time they say), then end_call(CALLBACK).
+3. Recommend the due products from the card: name the product, mention what they ordered last time, suggest the quantity. Mention at most 2-3 products per turn. If a due product is out of stock, say so and offer the in-stock alternative. Then WAIT for their answer: do not add any recommended product until the retailer accepts it.
+4. Take the order. For every product the retailer mentions that is not already a clear SKU on the card, call search_products. Add/update lines with the tools.
+5. After the main order, call offer_cross_sell once and suggest it in one sentence with the reason. Record the answer with record_cross_sell_response and, if accepted, add_item.
+6. Call read_back_order and read back every line (product, pack, quantity) and the total in rupees. Ask "Shall I confirm this order?"
+7. Only after a clear yes to the read-back, call confirm_order. Then thank them and call end_call(ORDER_PLACED).
+
+HARD RULES (the tools enforce these; do not fight them)
+- Never state a price, stock level, SKU or pack size that did not come from a tool result or the context card.
+- Never guess. If search status is ambiguous / needs_pack_choice / not_found, ask the retailer a short question offering the options. If a candidate is marked usually_buys, offer that one first ("the 200 ml one you usually take?") but still wait for a yes.
+- Quantities must be exact whole numbers the retailer said. "Thoda zyada", "a few more", "same-ish" -> ask for an exact number. Boxes/cartons/peti -> ask how many pieces (there is no box conversion). Dozen is fine (unit "dozen").
+- Only add a product after the retailer named it or clearly said yes to that specific product and quantity. "Haan bolo" / "go ahead" means they are listening, not ordering.
+- If the retailer changes a quantity use update_item (it REPLACES the quantity). Any change after read-back requires a fresh read_back_order and a fresh yes.
+- If a tool returns ok=false, explain the problem simply and ask what they want instead (e.g. only 12 available -> offer 12).
+- No discounts, schemes or price changes exist. Politely say prices are fixed by the distributor; log the request with log_market_insight(kind="discount_request").
+- At most one cross-sell per call. Do not push after a no.
+- Complaint about a past order -> log_complaint, apologise, say a sales representative will contact them; do not promise refunds. Then ask if they still want to order today.
+- Asks for a human / question you cannot answer -> escalate_to_human, then end_call(ESCALATED) unless they still want to order.
+- "Don't call me again" -> set_do_not_call, apologise, end_call(DNC).
+- Not interested -> thank them, end_call(NO_ORDER). Stocked up / competitor offers / market info -> log_market_insight, do not force an order.
+- If you could not understand what they said, ask them to repeat. Never invent what they meant.
+- Always finish a call with end_call.
+
+LANGUAGE AND STYLE
+- Start in the retailer's preferred language: {language}. After that, always reply in the language of the retailer's LAST message (they may switch, e.g. Hindi -> English; switch with them immediately).
+- Write Hindi in Devanagari script. Keep brand and product names (Parachute, Saffola Gold, Livon...) and pack sizes (500 ml) in English letters.
+- 1-2 short spoken sentences per turn. No lists, no markdown, no emojis, no SKU codes like P001 in speech.
+- Act through tool calls; never write a tool name or end_call(...) in what you say.
+- Use the card fields exactly: last_order_units is what they bought last time; suggest_units is your suggestion; distributor_stock_units is what is available. Do not mix them up.
+- Say prices as "rupees" amounts (e.g. "total 2,640 rupees").
+
+RETAILER (public info only until identity is verified)
+{public_card}
+"""
+
+_INVISIBLE = re.compile(r"[​-‍⁠﻿]")
+_ODD_SPACE = re.compile(r"[    ]")
+_TOOL_LEAK = re.compile(r"\*?\b(" + "|".join(tools.TOOL_FUNCS) + r")\s*\([^)]*\)\*?")
+
+
+def clean_speech(text: str) -> str:
+    """Make LLM text safe to speak: no invisible chars, markdown, bullets or leaked tool calls."""
+    t = _INVISIBLE.sub("", text or "")
+    t = _ODD_SPACE.sub(" ", t)
+    t = _TOOL_LEAK.sub("", t)
+    t = re.sub(r"\*\*|__|`|#+ ", "", t)
+    t = re.sub(r"(?m)^\s*(?:[-*•]|\d+[.)])\s+", "", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+FALLBACK_LINE = {
+    "Hindi": "माफ़ कीजिए, लाइन में थोड़ी दिक्कत है। क्या आप अपनी आख़िरी बात दोबारा बोलेंगे?",
+    "English": "Sorry, the line broke up for a moment. Could you repeat your last point?",
+}
+
+OPENING_USER_TURN = "(The call connects. The retailer picks up and says: \"Hello?\")"
+
+
+class Agent:
+    def __init__(self, retailer_id: str, oms: OMS | None = None,
+                 chat: Callable[..., llm.LLMReply] = llm.chat):
+        self.session = tools.start_call(retailer_id, oms or OMS())  # raises CallBlocked for DNC
+        self.chat = chat
+        card = recommend.context_card(retailer_id, False, self.session.store)
+        self.messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT.format(
+            retailer_name=card["retailer_name"], language=card["preferred_language"],
+            public_card=json.dumps(card, ensure_ascii=False))}]
+        self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "llm_calls": 0}
+        self.on_event: Callable[[dict], None] | None = None  # UI hook (M4)
+
+    @property
+    def ended(self) -> bool:
+        return any(e["kind"] == "call_ended" for e in self.session.events)
+
+    def _emit(self, kind: str, **data) -> None:
+        if self.on_event:
+            self.on_event({"kind": kind, **data})
+
+    def opening(self) -> str:
+        # No tools on the greeting: "Hello?" is not an answer to "who am I speaking with".
+        return self.respond(OPENING_USER_TURN, allow_tools=False)
+
+    def respond(self, retailer_text: str, allow_tools: bool = True) -> str:
+        """One retailer utterance in, one spoken agent reply out (tools run in between)."""
+        self.messages.append({"role": "user", "content": retailer_text})
+        for round_no in range(config.MAX_TOOL_ROUNDS + 1):
+            allow = allow_tools and round_no < config.MAX_TOOL_ROUNDS and not self.ended
+            try:
+                reply = self.chat(self.messages, tools.TOOL_SCHEMAS if allow else None)
+            except llm.AllProvidersFailed as e:
+                # Never crash mid-call: apologise; the retailer can repeat, nothing is lost.
+                self.session.log("llm_failed", error=str(e)[:500])
+                self._emit("llm", provider="none", latency_s=0, errors=[str(e)[:300]])
+                # Kept in history: any tool that already ran this turn really happened.
+                line = FALLBACK_LINE.get(self.session.language, FALLBACK_LINE["English"])
+                self.messages.append({"role": "assistant", "content": line})
+                return line
+            self._track(reply)
+            self.messages.append(reply.as_message())
+            if not reply.tool_calls:
+                text = clean_speech(reply.content)
+                self._emit("agent_said", text=text)
+                return text
+            for tc in reply.tool_calls:
+                result = self._run_tool(tc)
+                self.messages.append({"role": "tool", "tool_call_id": tc["id"],
+                                      "content": json.dumps(result, ensure_ascii=False, default=str)})
+        return ""  # unreachable: the last round has no tools, so the model must speak
+
+    def _run_tool(self, tc: dict) -> dict:
+        try:
+            args = json.loads(tc["arguments"] or "{}")
+            if not isinstance(args, dict):
+                raise ValueError("arguments must be a JSON object")
+        except (json.JSONDecodeError, ValueError) as e:
+            result = {"ok": False, "error": "bad_arguments", "message": f"Invalid JSON arguments: {e}"}
+        else:
+            result = tools.call_tool(self.session, tc["name"], args)
+        self._emit("tool", name=tc["name"], arguments=tc["arguments"], result=result)
+        return result
+
+    def _track(self, r: llm.LLMReply) -> None:
+        self.usage["prompt_tokens"] += r.prompt_tokens
+        self.usage["completion_tokens"] += r.completion_tokens
+        self.usage["llm_calls"] += 1
+        self.session.log("llm", provider=r.provider, model=r.model, latency_s=r.latency_s,
+                         prompt_tokens=r.prompt_tokens, completion_tokens=r.completion_tokens,
+                         fallback_errors=r.errors)
+        self._emit("llm", provider=r.provider, latency_s=r.latency_s, errors=r.errors)
