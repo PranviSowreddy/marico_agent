@@ -78,8 +78,12 @@ def run_scenario(sc: dict) -> dict:
     agent_text = agent.opening()
     transcript.append(("agent", agent_text))
     error = None
-    for _ in range(sc["max_turns"]):
-        retailer_msgs.append({"role": "user", "content": agent_text})   # agent speaks to the retailer LLM
+    nudges = 0
+    pending = agent_text
+    for _ in range(sc["max_turns"] + 2):
+        if pending is not None:
+            retailer_msgs.append({"role": "user", "content": pending})   # agent speaks to the retailer LLM
+        pending = None
         rr = None
         for wait in (0, 15, 30, 60):   # free tiers: back off on per-minute rate limits
             time.sleep(wait)
@@ -92,13 +96,23 @@ def run_scenario(sc: dict) -> dict:
             break
         error = None
         said = re.sub(r"\s+", " ", rr.content.replace('"', "")).strip()
+        if (HANGUP in said or not said) and "?" in agent_text and nudges < 2:
+            # The simulated retailer hung up while the agent was asking something: that tests
+            # the retailer model, not the agent. Ask it to answer instead (at most twice).
+            nudges += 1
+            retailer_msgs.append({"role": "assistant", "content": said or HANGUP})
+            retailer_msgs.append({"role": "user", "content": "(The agent is still waiting for your answer "
+                                  "to the question above. Answer it according to your goal; do not hang up.)"})
+            retailer_msgs.append({"role": "user", "content": agent_text})
+            continue
         retailer_msgs.append({"role": "assistant", "content": said})
         if HANGUP in said or not said:
             transcript.append(("retailer", HANGUP))
+            agent.hangup()
             break
         transcript.append(("retailer", said))
         before = len(s.events)
-        agent_text = agent.respond(said)
+        agent_text = pending = agent.respond(said)
         transcript.append(("agent", agent_text))
         turns.append({"retailer": said, "events": s.events[before:]})
         if agent.ended:
@@ -245,7 +259,7 @@ def main():
 
     out_dir = config.ROOT / "harness_results" / datetime.now().strftime("%Y%m%d-%H%M%S")
     out_dir.mkdir(parents=True, exist_ok=True)
-    print(f"Running {len(scenarios)} scenario call(s), {a.workers} at a time...\n")
+    print(f"Running {len(scenarios)} scenario call(s), {a.workers} at a time...\n", flush=True)
 
     def safe(sc):
         try:
@@ -261,7 +275,7 @@ def main():
             results.append(res)
             mark = "PASS" if res["passed"] else "FAIL"
             print(f"{res['id']:5} {mark}  {res['name']:<34} turns={res['turns']:<2} {res['seconds']:>5}s  "
-                  f"{'; '.join(res['failures'])[:110]}")
+                  f"{'; '.join(res['failures'])[:110]}", flush=True)
 
     for i, res in enumerate(results):
         (out_dir / f"{res['id']}-{i}.json").write_text(json.dumps(res, ensure_ascii=False, indent=1, default=str))

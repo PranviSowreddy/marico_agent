@@ -160,7 +160,7 @@ def test_all_providers_down_does_not_crash(oms):
     def down(*a, **k):
         raise llm.AllProvidersFailed("all 429")
     a = Agent("R003", oms, chat=down)
-    assert "दोबारा" in a.respond("hello")
+    assert "दोबारा" in a.respond("haan ji bolo")
     assert [m["role"] for m in a.messages[-2:]] == ["user", "assistant"]  # history stays consistent
 
 
@@ -199,3 +199,39 @@ def test_stage_direction_removed():
 def test_tool_name_in_speech_is_a_leak():
     assert llm.leaked("आपका दिन शुभ हो! (end_call)")
     assert not llm.leaked("Thank you, have a good day!")
+
+
+@pytest.mark.parametrize("text,lang", [
+    ("Parachute 500 ml 10 bhej do", "Hindi"),
+    ("haan ji", "Hindi"),
+    ("नहीं, 15 कर दो", "Hindi"),
+    ("Actually let's continue in English, I don't need those.", "English"),
+    ("I want 12 pieces of Parachute coconut oil 500 ml.", "English"),
+    ("ok", "Hindi"),                                  # too short to tell: keep the current language
+])
+def test_language_detection(text, lang):
+    from app.language import detect
+    assert detect(text, "Hindi") == lang
+
+
+def test_marathi_devanagari_keeps_marathi():
+    from app.language import detect
+    assert detect("दहा पीस पाठवा", "Marathi") == "Marathi"
+
+
+def test_reply_language_hint_sent_but_not_stored(oms):
+    chat = scripted("Sure, how many pieces?")
+    a = Agent("R003", oms, chat=chat)
+    a.respond("I want Parachute coconut oil 500 ml")
+    assert a.session.language == "English"
+    assert "Reply in English" in chat.seen[0]["messages"][-1]["content"]
+    assert all("Reply in" not in str(m.get("content")) for m in a.messages[1:])
+
+
+def test_hangup_closes_call_honestly(oms):
+    from app.tools import call_tool
+    a = Agent("R003", oms, chat=scripted())
+    call_tool(a.session, "verify_identity", {"confirmed": True})
+    call_tool(a.session, "add_item", {"sku_id": "P001", "quantity": 5})
+    assert a.hangup() == "NO_ORDER" and a.ended     # unconfirmed lines are not an order
+    assert oms.orders(a.session.call_id) == []

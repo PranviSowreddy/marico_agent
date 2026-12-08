@@ -10,7 +10,7 @@ import json
 import re
 from typing import Callable
 
-from app import config, recommend, tools
+from app import config, language, recommend, tools
 from app.data import Store
 from app.oms import OMS
 from app.providers import llm
@@ -99,6 +99,7 @@ class Agent:
         self.messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT.format(
             retailer_name=card["retailer_name"], language=card["preferred_language"],
             public_card=json.dumps(card, ensure_ascii=False))}]
+        self.preferred_language = self.session.language
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "llm_calls": 0}
         self.on_event: Callable[[dict], None] | None = None  # UI hook (M4)
 
@@ -121,13 +122,17 @@ class Agent:
         self._emit("agent_said", text=text)
         return text
 
-    def respond(self, retailer_text: str, allow_tools: bool = True) -> str:
-        """One retailer utterance in, one spoken agent reply out (tools run in between)."""
+    def respond(self, retailer_text: str, allow_tools: bool = True, lang: str | None = None) -> str:
+        """One retailer utterance in, one spoken agent reply out (tools run in between).
+        lang: language of the utterance (from STT in voice mode); detected from the text if None."""
         self.messages.append({"role": "user", "content": retailer_text})
+        self.session.language = lang or language.detect(retailer_text, self.preferred_language, self.session.language)
+        # Not stored in history: a per-turn reminder, decided in code, of which language to use.
+        hint = {"role": "system", "content": language.reply_instruction(self.session.language)}
         for round_no in range(config.MAX_TOOL_ROUNDS + 1):
             allow = allow_tools and round_no < config.MAX_TOOL_ROUNDS and not self.ended
             try:
-                reply = self.chat(self.messages, tools.TOOL_SCHEMAS if allow else None)
+                reply = self.chat(self.messages + [hint], tools.TOOL_SCHEMAS if allow else None)
             except llm.AllProvidersFailed as e:
                 # Never crash mid-call: apologise; the retailer can repeat, nothing is lost.
                 self.session.log("llm_failed", error=str(e)[:500])
@@ -147,6 +152,15 @@ class Agent:
                 self.messages.append({"role": "tool", "tool_call_id": tc["id"],
                                       "content": json.dumps(result, ensure_ascii=False, default=str)})
         return ""  # unreachable: the last round has no tools, so the model must speak
+
+    def hangup(self) -> str:
+        """The retailer hung up (or the line dropped): close the call with an honest outcome."""
+        if not self.ended:
+            s = self.session
+            outcome = "ORDER_PLACED" if s.order_id else (s.outcome or "NO_ORDER")
+            s.log("retailer_hung_up")
+            tools.end_call(s, outcome)
+        return self.session.outcome
 
     def _run_tool(self, tc: dict) -> dict:
         try:

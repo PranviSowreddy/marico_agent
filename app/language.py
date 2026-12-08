@@ -1,0 +1,46 @@
+"""Which language did the retailer just speak? Decided in code, then given to the LLM.
+
+In voice mode the STT language code is used (M4). For typed/transcribed text this is a cheap
+heuristic: the script decides for Indic scripts; Roman-script text counts as Hindi
+(Hinglish) when it contains common Hindi words, otherwise English.
+"""
+from __future__ import annotations
+
+import re
+
+_SCRIPTS = [  # (unicode range, language, languages that share the script)
+    (r"[ऀ-ॿ]", "Hindi", {"Hindi", "Marathi"}),
+    (r"[ঀ-৿]", "Bengali", {"Bengali", "Assamese"}),
+    (r"[઀-૿]", "Gujarati", {"Gujarati"}),
+    (r"[଀-୿]", "Odia", {"Odia"}),
+    (r"[஀-௿]", "Tamil", {"Tamil"}),
+    (r"[ఀ-౿]", "Telugu", {"Telugu"}),
+    (r"[ಀ-೿]", "Kannada", {"Kannada"}),
+    (r"[ഀ-ൿ]", "Malayalam", {"Malayalam"}),
+]
+
+# Frequent Hinglish words that are not English words.
+HINGLISH = set("""hai hain nahi nahin nhi haan haa ji mujhe humko hume chahiye chaiye bhej bhejo bhejna karo kar
+karna kijiye dijiye aap aapka aapke kya bhai bhaiya theek thik wala wali waala kitna kitne abhi bas aur mein
+yeh ye woh wo toh hoon hu bol bolo boliye raha rahi rahe kal subah shaam baje dukan dukaan maal paisa paise
+lena lelo dena achha accha acha matlab samjha samjhe pehle pichli pichhle zyada jyada thoda kam ek teen
+chaar paanch das bees pachas sau""".split())
+
+
+def detect(text: str, preferred: str = "Hindi", current: str | None = None) -> str:
+    """current: language of the conversation so far; kept when the text is too short to tell."""
+    t = text or ""
+    for pattern, lang, family in _SCRIPTS:
+        if re.search(pattern, t):
+            return preferred if preferred in family else lang
+    words = re.findall(r"[a-zA-Z]+", t.lower())
+    hits = sum(w in HINGLISH for w in words)
+    if not hits and len(words) <= 2:   # "ok", "yes", "Parachute": too short to tell
+        return current or preferred
+    return "Hindi" if hits >= 2 or (hits == 1 and len(words) <= 4) else "English"
+
+
+def reply_instruction(lang: str) -> str:
+    extra = " Write it in Devanagari script; keep brand names and pack sizes in English letters." \
+        if lang == "Hindi" else ""
+    return f"The retailer's last message was in {lang}. Reply in {lang}.{extra}"
