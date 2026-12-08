@@ -214,3 +214,15 @@ def test_wrong_person_can_still_get_callback(oms):
     assert call_tool(s, "schedule_callback", {"when": "today 7 PM", "reason": "owner not at shop"})["ok"]
     call_tool(s, "end_call", {"outcome": "NO_ORDER"})
     assert s.outcome == "WRONG_PERSON" and oms.tasks(s.call_id)[0]["kind"] == "callback"
+
+
+def test_replenishment_cross_sell_uses_last_order_rule():
+    store = get_store()
+    checked = 0
+    for rid, r in store.retailers.items():
+        pick = recommend.cross_sell(rid, store)
+        if pick and "regularly" in pick["reason"]:
+            sig = next(s for s in recommend.sku_signals(rid, store) if s["sku_id"] == pick["sku_id"])
+            assert pick["suggested_qty"] == min(sig["suggested_qty"], store.available(rid, pick["sku_id"]))
+            checked += 1
+    assert checked > 0

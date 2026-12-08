@@ -7,14 +7,15 @@ Each line: decision, why. Thresholds live in `app/config.py`.
 |---|---|---|
 | 1 | "Today" = 2026-11-20 | Every history row and the stock snapshot point to that date |
 | 2 | Due = days since last order ≥ 1.0 × purchase cycle (`DUE_THRESHOLD`) | "Their usual cycle is up" is easy to explain |
-| 3 | Suggested qty = last order × trend (last ÷ previous, clipped 0.8–1.25), ≥ MOQ, ≤ distributor stock | Anchors on what they actually bought. Avg monthly × cycle/30 was tried and suggested ~40% below the last order on this data (median 4.9 vs 8) |
+| 3 | Suggested qty = last order × trend (last ÷ previous, clipped 0.8–1.25), ≥ MOQ, ≤ distributor stock. The purchase cycle decides what is due and who is called first; the quantity comes from the last order | Anchors on what they actually bought. Avg monthly × cycle/30 was tried and suggested ~40% below the last order on this data (median 4.9 vs 8) |
 | 4 | Top 3 most overdue in-stock products. The most overdue is always at full qty; the cap (typical order value × 1.2) only shrinks/drops the extra lines | Right-size, not up-size, without dropping the product that matters most |
 | 5 | Call priority = min(max due ratio, 2) × recommended basket value; top `CALLS_PER_DAY` = 30 called today, rest later this week; DNC skipped | Data quirk (below) would otherwise let inflated ratios drive the ranking |
 | 6 | Boxes/cartons/peti never converted (agent asks); dozen = 12; litres only to whole packs | No box size in the data (CS07) |
 | 7 | Prices = distributor billing price; MRP only to match "20 wala" | What the retailer actually pays |
-| 8 | One cross-sell per call, from `Cross_Sell_Opportunity`, in stock only, 3-unit trial | Non-pushy (CS14) |
+| 8 | One cross-sell per call, only after the main order, from `Cross_Sell_Opportunity`, in stock only, dropped if declined. New product → 3-unit trial; replenishment of a product they already buy → last order × trend | Non-pushy (CS14); same quantity rule everywhere |
 | 9 | No discount tool exists | CS08 cannot fail |
 | 10 | Any edit after read-back forces a new read-back | CS04, CS17 |
+| 10a | Quantities must be positive whole numbers (code rejects anything else); turning "thoda zyada" into a number is blocked by the prompt, and the read-back is the backstop | Code can only check the number it receives |
 | 11 | Every complaint creates a human escalation task | Humans resolve; AI records |
 | 12 | DNC retailers never called; new DNC request saved as a task (flag in memory only) | No CRM in the prototype |
 

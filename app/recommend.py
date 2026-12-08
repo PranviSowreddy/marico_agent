@@ -127,8 +127,10 @@ def cross_sell(retailer_id: str, store: Store | None = None, exclude: set[str] |
     sku = pool[0]
     p = store.products[sku]
     if sku in history and not is_new:
-        qty = int(history[sku]["Average_Monthly_Quantity_Units"]) or config.CROSS_SELL_TRIAL_UNITS
-        reason = f"{opp}: they buy {p['display']} regularly"
+        # Same rule as the main recommendations: last order x trend, capped by stock.
+        sig = next(s for s in sku_signals(retailer_id, store) if s["sku_id"] == sku)
+        qty = sig["suggested_qty"] or config.CROSS_SELL_TRIAL_UNITS
+        reason = f"{opp}: they buy {p['display']} regularly (last order {sig['last_qty']})"
     else:
         qty = config.CROSS_SELL_TRIAL_UNITS
         reason = f"{opp}: trial pack of {p['display']}"
