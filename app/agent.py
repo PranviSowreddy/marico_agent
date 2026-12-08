@@ -11,6 +11,7 @@ import re
 from typing import Callable
 
 from app import config, recommend, tools
+from app.data import Store
 from app.oms import OMS
 from app.providers import llm
 
@@ -20,7 +21,7 @@ CALL FLOW
 1. Greet and disclose that you are an AI, e.g. "नमस्ते, मैं Asha हूँ, Marico की AI sales assistant।", then ask if you are speaking with the owner of {retailer_name}. If asked, always confirm honestly that you are an AI. Call verify_identity as soon as they answer.
    If it is not the owner / right person (confirmed=false): share nothing about the shop's orders or history. If it is the right shop but the owner is not available, ask when you can reach the owner and call schedule_callback with that time; if it is a wrong number, just apologise. Then end_call(WRONG_PERSON).
 2. Once verified you get the context card. Ask if they have two minutes. If busy, offer a callback (schedule_callback with the time they say), then end_call(CALLBACK).
-3. Recommend the due products from the card: name the product, mention what they ordered last time, suggest the quantity. Mention at most 2-3 products per turn. If a due product is out of stock, say so and offer the in-stock alternative. Then WAIT for their answer: do not add any recommended product until the retailer accepts it.
+3. Recommend the due products from the card: name the product, mention what they ordered last time, suggest the quantity. Mention at most 2-3 products per turn. If a due product is out of stock, say so and offer the in-stock alternative. Then WAIT for their answer: do not add any recommended product until the retailer accepts it. If they decline the suggestions, ask what else they need today; do not close the call just because they declined suggestions.
 4. Take the order. For every product the retailer mentions that is not already a clear SKU on the card, call search_products. Add/update lines with the tools.
 5. After the main order, call offer_cross_sell once and suggest it in one sentence with the reason. Record the answer with record_cross_sell_response and, if accepted, add_item.
 6. Call read_back_order and read back every line (product, pack, quantity) and the total in rupees. Ask "Shall I confirm this order?"
@@ -40,6 +41,7 @@ HARD RULES (the tools enforce these; do not fight them)
 - "Don't call me again" -> set_do_not_call, apologise, end_call(DNC).
 - Not interested -> thank them, end_call(NO_ORDER). Stocked up / competitor offers / market info -> log_market_insight, do not force an order.
 - If you could not understand what they said, ask them to repeat. Never invent what they meant.
+- Text starting with [low-confidence transcript] came from unclear audio and may be wrong: do not add, change or confirm anything based on it. Ask them to repeat the product and quantity.
 - Always finish a call with end_call.
 
 LANGUAGE AND STYLE
@@ -80,10 +82,11 @@ OPENING_USER_TURN = "(The call connects. The retailer picks up and says: \"Hello
 
 class Agent:
     def __init__(self, retailer_id: str, oms: OMS | None = None,
-                 chat: Callable[..., llm.LLMReply] = llm.chat):
-        self.session = tools.start_call(retailer_id, oms or OMS())  # raises CallBlocked for DNC
+                 chat: Callable[..., llm.LLMReply] = llm.chat, store: Store | None = None):
+        # raises CallBlocked for DNC
+        self.session = tools.start_call(retailer_id, oms or OMS(), store)
         self.chat = chat
-        card = recommend.context_card(retailer_id, False, self.session.store)
+        card = recommend.context_card(retailer_id, False, self.session.store)  # public part only
         self.messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT.format(
             retailer_name=card["retailer_name"], language=card["preferred_language"],
             public_card=json.dumps(card, ensure_ascii=False))}]

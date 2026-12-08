@@ -180,3 +180,8 @@ def test_planning_note_detection(text, bad):
 def test_stage_direction_removed():
     from app.agent import clean_speech
     assert clean_speech("क्या मैं confirm करूँ?(Waiting for your जवाब)") == "क्या मैं confirm करूँ?"
+
+
+def test_tool_name_in_speech_is_a_leak():
+    assert llm.leaked("आपका दिन शुभ हो! (end_call)")
+    assert not llm.leaked("Thank you, have a good day!")

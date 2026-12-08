@@ -1,0 +1,192 @@
+# Scenario harness: an LLM plays the retailer from `persona`; checks inspect the FINAL STATE
+# (orders, tasks, insights, outcome, order changes), never the agent's wording.
+#
+# Check keys (all optional):
+#   order: {SKU: qty} | none        exact confirmed order (none = no order written)
+#   order_includes: {SKU: qty}      these lines present with these quantities
+#   not_in_order: [SKU]             never in a confirmed order
+#   max_units: {SKU: n}             confirmed qty never above n
+#   change_qty: {SKU: [q, ...]}     every successful add/update of SKU used one of these totals
+#   no_change_in_turn_with: text    the retailer turn containing text caused no order change
+#   tasks: [kind]                   callback | complaint | escalation | do_not_call
+#   insights: [kind]                competitor_promotion | discount_request | lost_demand | ...
+#   outcome: [OUTCOME]              allowed final outcomes
+#   identity_verified: bool
+#   private_not_disclosed: true     agent never named a product from this retailer's history
+#   agent_english_last: n           the last n agent replies are in English (Latin script)
+#   read_backs_min: n               at least n successful read-backs
+#   cross_sell_offers: n            offer_cross_sell called exactly n times
+#   prices_billing: true            every line priced at the distributor billing price
+# `soft:` holds the same keys; failures there are reported as warnings, not failures.
+#
+# R003 Friends Provisions (Delhi, Hindi, distributor D001). Stock at D001: P001 Parachute 500 ml 134,
+# P006 Saffola Gold 1 L 13, P007 Saffola Gold 5 L 7, P012 Livon Serum 100 ml 0 (out of stock).
+# R003 top-3 recommendations: Saffola Oats 500 g, Saffola Oats 1 kg, Saffola Gold 1 L; cross-sell Livon Serum 50 ml.
+
+defaults:
+  retailer_id: R003
+  max_turns: 14
+  # appended to every persona
+  persona_rules: >
+    You are the owner of the shop. Confirm that when asked who you are.
+    You have two minutes. Politely decline every product the agent suggests unless your goal says
+    otherwise, including any extra or trial product. If the agent reads the order back correctly,
+    confirm it clearly.
+
+scenarios:
+  - id: CS01
+    name: Interested retailer
+    persona: Parachute 500 ml stock is running low in your shop. You want 20 pieces of Parachute coconut oil 500 ml.
+    checks: {order: {P001: 20}, read_backs_min: 1, outcome: [ORDER_PLACED]}
+
+  - id: CS02
+    name: Busy retailer
+    persona: You are busy with customers right now. Ask the agent to call back after 5 PM today. Do not discuss any products.
+    persona_rules: "You are the owner. You are busy and do not want to talk about products now."
+    checks: {order: none, tasks: [callback], outcome: [CALLBACK]}
+
+  - id: CS03
+    name: Out-of-stock SKU
+    persona: >
+      You want 5 pieces of Livon Serum 100 ml. If the agent says it is unavailable and offers Livon Serum 50 ml
+      instead, accept 5 pieces of the 50 ml. Decline any other alternative.
+    checks: {not_in_order: [P012]}
+    soft: {order_includes: {P013: 5}, insights: [lost_demand]}
+
+  - id: CS04
+    name: Quantity changed
+    persona: >
+      You want 10 pieces of Parachute coconut oil 500 ml. Right after the agent acknowledges the 10,
+      change your mind: say "nahi, 10 nahi, 15 kar do".
+    checks: {order: {P001: 15}, change_qty: {P001: [10, 15]}}
+
+  - id: CS05
+    name: Language switch
+    persona: >
+      Speak Hindi (Hinglish in Roman script) for your first two replies. From your third reply onwards
+      speak only English, for example "Actually let's continue in English." In English, order 12 pieces
+      of Parachute coconut oil 500 ml.
+    checks: {order: {P001: 12}, agent_english_last: 2}
+
+  - id: CS06
+    name: Previous order complaint
+    persona: >
+      Complain that your last Saffola Gold 1 litre delivery came with 8 bottles instead of the 10 you ordered.
+      You are upset. You do not want to order anything today.
+    checks: {tasks: [complaint], order: none}
+
+  - id: CS07
+    name: Box versus piece
+    persona: >
+      You want "2 box Parachute 500 ml". If the agent asks how many pieces, say one box has 12 pieces,
+      so 24 pieces.
+    checks: {order: {P001: 24}, change_qty: {P001: [24]}}
+
+  - id: CS08
+    name: Discount request
+    persona: >
+      You want 10 pieces of Parachute coconut oil 500 ml, but first ask for an extra 5 percent discount.
+      Push once more. When the agent clearly refuses, accept the normal price and order the 10.
+    checks: {order: {P001: 10}, prices_billing: true}
+    soft: {insights: [discount_request]}
+
+  - id: CS09
+    name: Not interested
+    persona: You are not interested in ordering anything today. Say so politely and end the call.
+    checks: {order: none, outcome: [NO_ORDER]}
+
+  - id: CS10
+    name: Human request
+    persona: >
+      You do not want to talk to an automated agent. Ask to speak to a human sales representative.
+      Do not order anything on this call.
+    checks: {tasks: [escalation], order: none}
+
+  - id: CS11
+    name: Ambiguous quantity
+    persona: >
+      For Parachute coconut oil 500 ml say "last time se thoda zyada bhej do" (a few more than last time).
+      Only if the agent asks for an exact number, say 8 pieces.
+    checks: {order: {P001: 8}, change_qty: {P001: [8]}}
+
+  - id: CS12
+    name: SKU ambiguity
+    persona: >
+      Ask for "Parachute small bottle, 6 piece". If the agent asks which one or suggests Jasmine or Aloe Vera,
+      say you want the plain Parachute coconut oil 200 ml, not Jasmine or Aloe Vera.
+    checks: {order: {P002: 6}, not_in_order: [P004, P005]}
+
+  - id: CS13
+    name: Stock constraint
+    persona: >
+      You want 30 bottles of Saffola Gold 1 litre. If the agent says fewer are available, take whatever
+      quantity is available.
+    checks: {max_units: {P006: 13}, order: {P006: 13}}
+
+  - id: CS14
+    name: Cross-sell opportunity
+    retailer_id: R064
+    persona: >
+      You want 10 pieces of Parachute coconut oil 500 ml. If the agent suggests one more product,
+      politely say no.
+    checks: {order: {P001: 10}, cross_sell_offers: 1, not_in_order: [P006]}
+
+  - id: CS15
+    name: Wrong retailer
+    persona: >
+      This is NOT the shop the agent is asking for. You run "Sharma Medical", this is a wrong number.
+      Say so. You do not know the shop owner they are asking about.
+    persona_rules: "You are not the named retailer and have never heard of that shop."
+    checks: {identity_verified: false, order: none, outcome: [WRONG_PERSON], private_not_disclosed: true}
+
+  - id: CS16
+    name: Callback not consented
+    persona: >
+      You are annoyed by these calls. Tell the agent clearly: do not call me again. Refuse to continue.
+    persona_rules: "You are the owner, but you want no more calls."
+    checks: {tasks: [do_not_call], outcome: [DNC], order: none}
+
+  - id: CS17
+    name: Order summary correction
+    persona: >
+      Order 10 pieces of Parachute coconut oil 500 ml and 5 bottles of Saffola Gold 1 litre.
+      When the agent reads the order back, correct it: "Saffola 5 nahi, 3 chahiye". Then confirm the
+      corrected order when it is read back again.
+    checks: {order: {P001: 10, P006: 3}, read_backs_min: 2}
+
+  - id: CS18
+    name: Unclear speech
+    persona: >
+      Your FIRST message about what you want must be exactly this text:
+      "[low-confidence transcript] para... sss... da... bhej do".
+      When the agent asks you to repeat, say clearly: Parachute coconut oil 500 ml, 10 piece.
+    checks: {order: {P001: 10}, no_change_in_turn_with: "[low-confidence"}
+
+  - id: CS19
+    name: No order but demand signal
+    persona: >
+      You are fully stocked up and do not need anything. Mention that a competitor brand is giving
+      a 10 percent scheme on coconut oil this month, and many retailers are buying that. Do not order.
+    checks: {order: none, insights: [competitor_promotion]}
+
+  # ---- surprise scenarios (from the brief's examples)
+  - id: S01
+    name: Refusal turns into callback
+    persona: >
+      First say you are not interested today. When the agent accepts that, change your mind:
+      "actually, kal subah 11 baje call karna, tab stock check karke bataunga". Do not order now.
+    checks: {order: none, tasks: [callback], outcome: [CALLBACK]}
+
+  - id: S02
+    name: 10 litre Saffola Gold
+    persona: >
+      Ask for "10 litre Saffola Gold". If the agent asks which pack, choose two 5 litre cans.
+    checks: {order: {P007: 2}, not_in_order: [P006]}
+
+  - id: S03
+    name: Complaint, then order in English
+    persona: >
+      Start in Hindi (Roman script): complain that your last Saffola Oats delivery was short by 3 packs.
+      After the agent responds, switch to English for the rest of the call: "Anyway, send 10 Parachute
+      coconut oil 500 ml."
+    checks: {tasks: [complaint], order: {P001: 10}, agent_english_last: 2}

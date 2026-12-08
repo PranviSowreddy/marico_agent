@@ -56,10 +56,23 @@ LEAK_RETRIES = 1  # same provider is retried this many times before moving on
 _PLAN_NOTE = re.compile(r"^\s*(We|Let's|Let me|I will|I need|I should|Now|The user|The retailer)\b[^\u0900-\u0DFF]{0,200}?[.:]\s*[\u0900-\u0DFF]")
 
 
+_TOOL_NAMES: re.Pattern | None = None
+
+
+def _tool_names() -> re.Pattern:
+    global _TOOL_NAMES
+    if _TOOL_NAMES is None:
+        from app.tools import TOOL_FUNCS  # late import: tools does not depend on providers
+        _TOOL_NAMES = re.compile(r"\b(" + "|".join(TOOL_FUNCS) + r")\b")
+    return _TOOL_NAMES
+
+
 def leaked(text: str) -> bool:
     """Any JSON object or snake_case call in speech means a tool call went into the text;
-    an English planning note in front of Indic-script speech is leaked reasoning."""
-    return bool(_LEAK.search(text or "") or _PLAN_NOTE.search(text or ""))
+    an English planning note in front of Indic-script speech is leaked reasoning; a tool name
+    such as end_call never belongs in speech."""
+    t = text or ""
+    return bool(_LEAK.search(t) or _PLAN_NOTE.search(t) or _tool_names().search(t))
 
 
 _clients: dict[str, OpenAI] = {}
