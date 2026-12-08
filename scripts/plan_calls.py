@@ -17,11 +17,14 @@ def main():
         w.writeheader()
         for row in q:
             w.writerow({k: row.get(k, "") for k in w.fieldnames})
-    calls = [x for x in q if x["action"] == "CALL"]
-    print(f"Today = {config.TODAY}. {len(calls)} to call, {len(q) - len(calls)} skipped.\n")
+    calls = [x for x in q if x["action"] == "CALL_TODAY"]
+    later = [x for x in q if x["action"] == "LATER_THIS_WEEK"]
+    skipped = [x for x in q if x["action"] == "SKIP"]
+    print(f"Today = {config.TODAY}. Call today: {len(calls)} (capacity {config.CALLS_PER_DAY}); "
+          f"later this week: {len(later)}; skipped: {len(skipped)}.\n")
     for x in calls[:10]:
         print(f"{x['retailer_id']}  {x['name']:<26} {x['language']:<9} {x['window']}  prio={x['priority']:>6}  {x['reason']}")
-    print("\nSkipped:", ", ".join(f"{x['retailer_id']} ({x['reason']})" for x in q if x["action"] == "SKIP"))
+    print("\nSkipped:", ", ".join(f"{x['retailer_id']} ({x['reason']})" for x in skipped))
     print("\nData audit:")
     for f in audit(store):
         print(" -", f)

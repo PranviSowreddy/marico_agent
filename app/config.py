@@ -11,7 +11,9 @@ OMS_DB_PATH = ROOT / "oms.sqlite3"
 TODAY = date(2026, 11, 20)
 
 # A SKU is "due" once this fraction of the retailer's usual purchase cycle has passed.
-DUE_THRESHOLD = 0.8
+# 1.0 = "their usual cycle is up". (Data quirk: cycles are short relative to days since last
+# order, so ~70% of retailer-SKU pairs are past it anyway; see data.audit().)
+DUE_THRESHOLD = 1.0
 
 # Right-size, not up-size: the suggested basket may not exceed typical order value x this.
 ORDER_VALUE_CAP_MULTIPLIER = 1.2
@@ -19,8 +21,11 @@ ORDER_VALUE_CAP_MULTIPLIER = 1.2
 # Trend adjustment (last order / previous order) is clipped to this band.
 TREND_MIN, TREND_MAX = 0.8, 1.25
 
-# How many due SKUs to put in the agent's context card.
-MAX_RECOMMENDATIONS = 5
+# How many due SKUs to put in the agent's context card (most overdue first).
+MAX_RECOMMENDATIONS = 3
+
+# Daily calling capacity: the top-priority retailers are called today, the rest later this week.
+CALLS_PER_DAY = 30
 
 # Small trial quantity for a first-time cross-sell SKU.
 CROSS_SELL_TRIAL_UNITS = 3

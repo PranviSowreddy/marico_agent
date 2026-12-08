@@ -3,9 +3,12 @@
 All formulas are deliberately simple and explainable; thresholds live in config.py.
 
   due_ratio      = days since last order / retailer's purchase frequency (days)
-  suggested qty  = avg monthly qty x (frequency / 30) x trend, trend = last/previous clipped
-  basket cap     = typical order value x 1.2  ("right-size, not up-size")
-  call priority  = highest due_ratio (in-stock SKUs) x typical order value; DNC excluded
+  suggested qty  = last order qty x trend, trend = last/previous clipped to 0.8-1.25;
+                   at least MOQ, at most distributor stock ("what you bought last time, nudged")
+  basket         = top 3 most overdue in-stock SKUs; the most overdue line is always kept at
+                   full qty, the cap (typical order value x 1.2) only limits the extra lines
+  call priority  = min(highest due_ratio, 2) x recommended basket value; DNC excluded;
+                 top CALLS_PER_DAY are called today, the rest later this week
 """
 from __future__ import annotations
 
@@ -32,7 +35,9 @@ def sku_signals(retailer_id: str, store: Store | None = None) -> list[dict]:
         sku = row["SKU_ID"]
         p = store.products[sku]
         avail = store.available(retailer_id, sku)
-        base = row["Average_Monthly_Quantity_Units"] * freq / 30
+        # Anchor on what they actually bought last time. (avg monthly x cycle/30 was tried: it
+        # suggested ~40% below the last order on this data, which undersells and confuses.)
+        base = row["Last_Order_Quantity_Units"]
         raw_qty = max(int(p["MOQ_Units"]), round(base * _trend(row)))
         out.append({
             "sku_id": sku,
@@ -66,7 +71,7 @@ def recommendations(retailer_id: str, store: Store | None = None) -> dict:
     basket, total = [], 0
     for s in in_stock:
         value = s["suggested_qty"] * s["unit_price_inr"]
-        if total + value > cap:
+        if basket and total + value > cap:  # the first (most overdue) line is never trimmed
             # shrink the line to fit rather than dropping it, if at least 1 unit fits
             fit = int((cap - total) // s["unit_price_inr"])
             if fit < 1:
@@ -161,6 +166,9 @@ def call_queue(store: Store | None = None) -> list[dict]:
                       f"cycle {int(r['Purchase_Frequency_Days'])} days); window {r['Preferred_Calling_Window']}",
         })
     queue.sort(key=lambda q: (q["action"] != "CALL", -q["priority"]))
+    # Daily capacity: the highest priorities are called today, the rest later this week.
+    for i, q in enumerate(x for x in queue if x["action"] == "CALL"):
+        q["action"] = "CALL_TODAY" if i < config.CALLS_PER_DAY else "LATER_THIS_WEEK"
     return queue
 
 

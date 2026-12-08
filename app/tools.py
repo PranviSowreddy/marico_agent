@@ -73,7 +73,8 @@ def verify_identity(s: CallSession, confirmed: bool) -> dict:
     if not confirmed:
         s.outcome = "WRONG_PERSON"
         return {"ok": True, "verified": False,
-                "message": "Not the retailer. Apologise, share no order or purchase details, and end the call."}
+                "message": "Not the retailer. Share no order or purchase details. If it is the right shop, ask when "
+                           "the owner can be reached and call schedule_callback; then end_call(WRONG_PERSON)."}
     return {"ok": True, "verified": True, "context": recommend.context_card(s.retailer_id, True, s.store)}
 
 

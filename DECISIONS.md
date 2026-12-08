@@ -1,0 +1,56 @@
+# Design decisions (M1-M2)
+
+Each line: decision, why. Thresholds live in `app/config.py`.
+
+## Business logic (M1)
+| # | Decision | Why |
+|---|---|---|
+| 1 | "Today" = 2026-11-20 | Every history row and the stock snapshot point to that date |
+| 2 | Due = days since last order ≥ 1.0 × purchase cycle (`DUE_THRESHOLD`) | "Their usual cycle is up" is easy to explain |
+| 3 | Suggested qty = last order × trend (last ÷ previous, clipped 0.8–1.25), ≥ MOQ, ≤ distributor stock | Anchors on what they actually bought. Avg monthly × cycle/30 was tried and suggested ~40% below the last order on this data (median 4.9 vs 8) |
+| 4 | Top 3 most overdue in-stock products. The most overdue is always at full qty; the cap (typical order value × 1.2) only shrinks/drops the extra lines | Right-size, not up-size, without dropping the product that matters most |
+| 5 | Call priority = min(max due ratio, 2) × recommended basket value; top `CALLS_PER_DAY` = 30 called today, rest later this week; DNC skipped | Data quirk (below) would otherwise let inflated ratios drive the ranking |
+| 6 | Boxes/cartons/peti never converted (agent asks); dozen = 12; litres only to whole packs | No box size in the data (CS07) |
+| 7 | Prices = distributor billing price; MRP only to match "20 wala" | What the retailer actually pays |
+| 8 | One cross-sell per call, from `Cross_Sell_Opportunity`, in stock only, 3-unit trial | Non-pushy (CS14) |
+| 9 | No discount tool exists | CS08 cannot fail |
+| 10 | Any edit after read-back forces a new read-back | CS04, CS17 |
+| 11 | Every complaint creates a human escalation task | Humans resolve; AI records |
+| 12 | DNC retailers never called; new DNC request saved as a task (flag in memory only) | No CRM in the prototype |
+
+## LLM layer (M2)
+| # | Decision | Why |
+|---|---|---|
+| 13 | One OpenAI-format client: OpenRouter (gpt-oss-120b) → Groq → Gemini | Fallback on errors/429; less code |
+| 14 | OpenRouter pinned to Baseten, DeepInfra | Measured 8–9 Dec: Crusoe/Together ignored tool results; Cerebras wrote tool calls as text 6/6 |
+| 15 | Reasoning effort "low" | Same accuracy as medium on the risky turns (10/10), ~2× faster |
+| 16 | Replies containing tool-call text are rejected; retry once, then next provider | Prevented "order placed" being said when nothing was saved |
+| 17 | Greeting turn has no tools; private context only after `verify_identity` | CS15, privacy by design |
+| 18 | Identity locked after "not the retailer"; agent still asks when the owner can be reached and books a callback | Privacy first, no dead call |
+| 19 | Persona: Asha, female voice, **discloses she is an AI** in the greeting and whenever asked | Consent-based, compliant calling; trust over short-term order value |
+| 20 | Full conversation history every turn | Reliability first in the prototype (cost: see deck notes) |
+| 21 | Hindi in Devanagari, brand names in English | Correct TTS pronunciation |
+| 22 | "Only add what the retailer agreed to" via prompt; read-back + explicit yes is the hard check | Code cannot tell what a "haan" agrees to |
+| 23 | All providers down → agent apologises and asks to repeat; history kept | No crash mid-call |
+| 24 | Speech cleaned (invisible Unicode, markdown, leaked tool text) before it is spoken | gpt-oss emits narrow no-break spaces and markdown |
+
+## Deck notes
+- **Data slide:** purchase cycles are short relative to days since last order: 74% of retailer-SKU rows
+  are past their cycle (median 1.5×, max 10.8×). Response: due threshold as one setting, top 3 most
+  overdue only, urgency capped at 2×, daily capacity. Per-SKU cycles not estimated (no previous-order date).
+  Also: R001 (brief's example) is DNC; README row counts wrong; no box conversion; "10 litre Saffola Gold" ambiguous.
+- **Scale/cost slide:** full history ≈ 45k tokens ≈ ₹0.5 per call → × 5 lakh calls ≈ ₹2.5 lakh/day on the
+  LLM alone. Production: trim history (state summary + last N turns), prompt caching for the fixed
+  system prompt + tools, small model for routine turns and the large one only for hard turns.
+- **Ethics answer:** the agent says it is an AI up front; DNC respected; no discounts or invented scarcity;
+  no history disclosed before identity is confirmed.
+
+## Backlog: only after all 19 scenarios pass (in this order)
+All numbers computed in code, never by the LLM.
+1. **Margin per unit** (MRP − billing price) in the context card and search results: "Parachute 500 ml पे आपका मार्जिन ₹22 प्रति पीस है।"
+2. **`repeat_last_order` tool**: adds last quantities, limited by stock, still followed by read-back.
+3. **Honest low-stock alert** from real stock only ("सिर्फ 7 बचे हैं, अभी लॉक कर दूँ?") + **back-in-stock request** task for OOS items.
+4. **Insights page**: lost demand by product/distributor, competitor mentions, discount requests, failed searches.
+
+Already planned: cost-per-order meter, call-queue page, post-call outputs (WhatsApp-style confirmation, summary, escalation ticket).
+Skipped: delivery dates (no data), festival greetings / loyalty points (invented), barge-in (risky).

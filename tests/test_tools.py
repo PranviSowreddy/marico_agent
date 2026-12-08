@@ -171,8 +171,14 @@ def test_recommendations_respect_stock_and_budget(rid):
     store = get_store()
     for s in rec["recommended"]:
         assert 1 <= s["suggested_qty"] <= store.available(rid, s["sku_id"])
-    assert rec["basket_value_inr"] <= rec["basket_cap_inr"]
-    assert len(rec["recommended"]) <= 5
+    # Only the most overdue line may exceed the cap on its own; extra lines must fit under it.
+    top = rec["recommended"][0]
+    assert top.get("trimmed_for_budget") is None and top["suggested_qty"] == min(
+        top["uncapped_qty"], store.available(rid, top["sku_id"]))
+    assert rec["basket_value_inr"] <= max(rec["basket_cap_inr"], top["line_value_inr"])
+    assert len(rec["recommended"]) <= 3
+    ratios = [s["due_ratio"] for s in rec["recommended"]]
+    assert ratios == sorted(ratios, reverse=True) and min(ratios) >= 1.0
 
 
 def test_cross_sell_in_stock_and_not_duplicated():
@@ -189,5 +195,22 @@ def test_call_queue_skips_dnc():
     q = recommend.call_queue()
     skipped = {x["retailer_id"] for x in q if x["reason"] == "Do-Not-Call flag"}
     assert skipped == {"R001", "R025", "R082"}
-    calls = [x for x in q if x["action"] == "CALL"]
+    calls = [x for x in q if x["action"] in ("CALL_TODAY", "LATER_THIS_WEEK")]
     assert calls == sorted(calls, key=lambda x: -x["priority"])
+    today = [x for x in q if x["action"] == "CALL_TODAY"]
+    assert len(today) == min(30, len(calls)) and today == calls[:len(today)]
+
+
+def test_suggestion_anchors_on_last_order():
+    store = get_store()
+    for s in recommend.sku_signals("R003", store):
+        lo, hi = s["last_qty"] * 0.8, s["last_qty"] * 1.25
+        assert lo - 0.5 <= s["uncapped_qty"] <= max(hi + 0.5, store.products[s["sku_id"]]["MOQ_Units"])
+
+
+def test_wrong_person_can_still_get_callback(oms):
+    s = start_call("R003", oms)
+    call_tool(s, "verify_identity", {"confirmed": False})
+    assert call_tool(s, "schedule_callback", {"when": "today 7 PM", "reason": "owner not at shop"})["ok"]
+    call_tool(s, "end_call", {"outcome": "NO_ORDER"})
+    assert s.outcome == "WRONG_PERSON" and oms.tasks(s.call_id)[0]["kind"] == "callback"

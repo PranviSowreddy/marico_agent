@@ -105,5 +105,8 @@ def audit(store: Store) -> list[str]:
               for rows in store.history.values() for h in rows]
     share = sum(r >= config.DUE_THRESHOLD for r in ratios) / len(ratios)
     findings.append(f"Purchase cycles are often shorter than days-since-last-order: {share:.0%} of "
-                    "retailer-SKU rows look 'due'. Urgency is capped at 2x cycle when ranking calls.")
+                    f"retailer-SKU rows are past their cycle (median {sorted(ratios)[len(ratios)//2]:.1f}x, "
+                    f"max {max(ratios):.1f}x). So recommendations keep only the 3 most overdue products, "
+                    "urgency is capped at 2x for ranking, and daily capacity decides who is called today. "
+                    "Per-SKU cycles are not estimated: there is no previous-order date.")
     return findings
