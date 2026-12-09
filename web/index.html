@@ -54,6 +54,17 @@
   .kv div:nth-child(odd) { color:var(--muted); }
   #queuePanel { padding:14px; }
   .hidden { display:none !important; }
+  #bigStatus { display:flex; align-items:center; justify-content:center; gap:10px; padding:14px; border-radius:10px;
+               font-size:20px; font-weight:600; letter-spacing:.02em; background:var(--ret); color:var(--muted); }
+  #bigStatus .dot { width:14px; height:14px; border-radius:50%; background:currentColor; }
+  #bigStatus.listening { background:#e7f6ec; color:var(--ok); }
+  #bigStatus.listening .dot { animation:pulse 1.2s infinite; }
+  #bigStatus.thinking { background:#fef0e6; color:var(--warn); }
+  #bigStatus.speaking { background:#eef4ff; color:var(--accent); }
+  @keyframes pulse { 0%,100% { opacity:1 } 50% { opacity:.25 } }
+  .pill.st-TAKING_ORDER { background:#eef4ff; color:var(--accent); }
+  .pill.st-READ_BACK { background:#fef0e6; color:var(--warn); }
+  .pill.st-CONFIRMED { background:#e7f6ec; color:var(--ok); }
 </style>
 </head>
 <body>
@@ -76,6 +87,7 @@
       <button class="b" id="mic" disabled>🎤 Click to talk</button>
       <span id="micState" class="muted"></span>
     </div>
+    <div id="bigStatus"><span class="dot"></span><span id="bigStatusText">Idle</span></div>
     <div id="chat"></div>
     <form id="textForm" class="row">
       <input type="text" id="textIn" placeholder="…or type what the retailer says (demo backup)" style="flex:1" disabled>
@@ -119,7 +131,10 @@ function sys(text, bad) { const d = document.createElement("div"); d.className =
 function log(html, err) { const d = document.createElement("div"); if (err) d.className = "err"; d.innerHTML = html; $("log").prepend(d); }
 const rupees = n => "₹" + Number(n || 0).toLocaleString("en-IN");
 
+const STATUS_TEXT = { idle: "Idle", listening: "Listening…", thinking: "Thinking…", speaking: "Asha is speaking…" };
+function setStatus(s) { $("bigStatus").className = s; $("bigStatusText").textContent = STATUS_TEXT[s]; }
 function setCallUI(active) {
+  if (!active) setStatus("idle");
   callActive = active;
   $("startBtn").disabled = active; $("hangBtn").disabled = !active; $("retailer").disabled = active;
   $("textIn").disabled = !active; $("sendBtn").disabled = !active; $("mic").disabled = !active;
@@ -134,11 +149,13 @@ document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
 });
 async function loadQueue() {
   queue = await (await fetch("/api/retailers")).json();
-  $("retailer").innerHTML = queue.map(q => `<option value="${q.retailer_id}">${q.retailer_id} · ${esc(q.name)} · ${q.language || ""} · ${q.action === "SKIP" ? "SKIP (" + esc(q.reason) + ")" : q.action}</option>`).join("");
+  const ACTION = { CALL_TODAY: "Call today", LATER_THIS_WEEK: "Later this week", SKIP: "Skip" };
+  $("retailer").innerHTML = queue.map(q => `<option value="${q.retailer_id}">${q.retailer_id} · ${esc(q.name)} · ${q.language || ""} · ${q.action === "SKIP" ? "Skip (" + esc(q.reason) + ")" : ACTION[q.action]}</option>`).join("");
   const r3 = queue.find(q => q.retailer_id === "R003"); if (r3) $("retailer").value = "R003";
   $("queueBody").innerHTML = queue.map((q, i) => {
     const cls = q.action === "CALL_TODAY" ? "ok" : q.action === "SKIP" ? "bad" : "warn";
-    return `<tr><td>${i + 1}</td><td>${q.retailer_id} ${esc(q.name)}</td><td><span class="pill ${cls}">${q.action}</span></td>
+    const label = { CALL_TODAY: "Call today", LATER_THIS_WEEK: "Later this week", SKIP: "Skip" }[q.action];
+    return `<tr><td>${i + 1}</td><td>${q.retailer_id} ${esc(q.name)}</td><td><span class="pill ${cls}">${label}</span></td>
       <td>${q.window || ""}</td><td>${q.language || ""}</td><td class="n">${q.priority || ""}</td><td>${esc(q.reason)}</td>
       <td><button class="b" data-call="${q.retailer_id}">Call</button></td></tr>`;
   }).join("");
@@ -192,7 +209,8 @@ function handle(m) {
 
 // ------------------------------------------------------------------ panel renderers
 function renderCard(c) {
-  const rec = (c.recommended || []).map(r => `<tr><td>${esc(r.name)}</td><td class="n">${r.last_order_units}</td><td class="n">${r.distributor_stock_units}</td></tr>`).join("");
+  const sug = c.suggested_for_panel || {};
+  const rec = (c.recommended || []).map(r => `<tr><td>${esc(r.name)}</td><td class="n">${r.last_order_units}</td><td class="n">${sug[r.sku_id] ?? "-"}</td><td class="n">${r.distributor_stock_units}</td></tr>`).join("");
   const oos = (c.due_but_out_of_stock || []).map(r => esc(r.name)).join(", ");
   $("cardBox").className = "";
   $("cardBox").innerHTML = `<div class="kv">
@@ -201,12 +219,13 @@ function renderCard(c) {
       <div>Segment</div><div>${esc(c.segment)} · ${esc(c.outlet_type)} · cycle ${c.purchase_cycle_days} days · typical ${rupees(c.typical_order_value_inr)}</div>
       <div>Cross-sell</div><div>${c.cross_sell ? esc(c.cross_sell.name) + " ×" + c.cross_sell.suggested_qty : "none"}</div>
       ${oos ? `<div>Due, out of stock</div><div>${oos}</div>` : ""}</div>
-    <table style="margin-top:8px"><thead><tr><th>Recommended (most overdue)</th><th class="n">Last order</th><th class="n">Stock</th></tr></thead><tbody>${rec}</tbody></table>
+    <table style="margin-top:8px"><thead><tr><th>Recommended (most overdue)</th><th class="n">Last order</th><th class="n" title="last order × trend, capped by stock and basket">Suggested</th><th class="n">Stock</th></tr></thead><tbody>${rec}</tbody></table>
     <div class="muted" style="margin-top:6px;font-size:12px">The agent sees this only after the retailer confirms who they are.</div>`;
 }
 function renderOrder(o) {
-  $("orderState").textContent = o.state || "-";
-  $("orderState").className = "pill " + (o.state === "CONFIRMED" ? "ok" : o.state === "READ_BACK" ? "warn" : "");
+  const LABEL = { TAKING_ORDER: "Taking order", READ_BACK: "Read back", CONFIRMED: "Confirmed" };
+  $("orderState").textContent = LABEL[o.state] || "-";
+  $("orderState").className = "pill st-" + (o.state || "none");
   const rows = (o.lines || []).map(l => `<tr><td>${esc(l.product)} ${esc(l.pack_size)}</td><td class="n">${l.quantity_units}</td><td class="n">${rupees(l.unit_price_inr)}</td><td class="n">${rupees(l.line_value_inr)}</td></tr>`).join("");
   $("orderBody").innerHTML = rows ? rows + `<tr><td colspan="3"><b>Total</b></td><td class="n"><b>${rupees(o.total_value_inr)}</b></td></tr>` : `<tr><td colspan="4" class="muted">empty</td></tr>`;
 }
@@ -234,19 +253,20 @@ async function startCall() {
   renderOrder({ lines: [], state: "-" }); $("costBox").innerHTML = "-";
   setCallUI(true);
   if ($("voice").checked) await initMic().catch(e => sys("Microphone unavailable: " + e.message + " (use the text box)", true));
+  setStatus("thinking");
   send({ type: "start", retailer_id: $("retailer").value });
 }
 $("startBtn").onclick = startCall;
 $("hangBtn").onclick = () => { send({ type: "hangup" }); stopListening(); };
 $("textForm").onsubmit = e => {
   e.preventDefault(); const t = $("textIn").value.trim(); if (!t) return;
-  bubble("ret", t, "typed"); $("textIn").value = ""; stopListening(); send({ type: "text", text: t });
+  bubble("ret", t, "typed"); $("textIn").value = ""; stopListening(); setStatus("thinking"); send({ type: "text", text: t });
 };
 
 // ------------------------------------------------------------------ playback (no barge-in: mic paused while Asha speaks)
 // A reply arrives as N sentence-sized audio parts; each plays as soon as it and the earlier ones are in.
 let lastAgentBubble = null, expected = 0, nextIndex = 0, parts = {}, partPlaying = false;
-function expectAudio(n) { expected = n; nextIndex = 0; parts = {}; playing = true; stopListening();
+function expectAudio(n) { expected = n; nextIndex = 0; parts = {}; playing = true; stopListening(); setStatus("speaking");
   $("micState").textContent = "Asha is speaking…"; }
 function enqueueAudio(m) { parts[m.index] = m; playNext(); }
 function playNext() {
@@ -261,7 +281,8 @@ function playNext() {
   a.play().catch(() => { partPlaying = false; playNext(); });
 }
 function afterAgentTurn() {
-  if (!callActive) return;
+  if (!callActive) { setStatus("idle"); return; }
+  setStatus("idle");
   if ($("voice").checked && $("handsfree").checked && micReady) startListening();
   else $("micState").textContent = micReady ? "click the mic to talk" : "";
 }
@@ -304,6 +325,7 @@ function onFrame(f) {
 }
 function startListening() {
   if (!micReady || playing || !callActive) return;
+  setStatus("listening");
   listening = true; speaking = false; frames = []; preroll = []; silentFrames = 0; loudFrames = 0; calib = 0;
   $("micState").textContent = "listening…"; $("mic").classList.remove("live");
 }
@@ -321,6 +343,7 @@ $("mic").onclick = async () => {
 };
 
 function sendAudio(f) {
+  setStatus("thinking");
   const pcm = downsample(f, actx.sampleRate, SR_OUT);
   const wav = encodeWav(pcm, SR_OUT);
   $("micState").textContent = "thinking…";

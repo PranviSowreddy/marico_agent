@@ -101,8 +101,10 @@ class Call:
             return
         self.agent.on_event = self.on_agent_event
         s = self.agent.session
-        self.push({"type": "started", "call_id": s.call_id, "retailer_id": retailer_id,
-                   "card": recommend.context_card(retailer_id, True, s.store)})
+        card = recommend.context_card(retailer_id, True, s.store)   # operator view (the LLM gets it after the check)
+        card["suggested_for_panel"] = {r["sku_id"]: r["suggested_qty"]
+                                       for r in recommend.recommendations(retailer_id, s.store)["recommended"]}
+        self.push({"type": "started", "call_id": s.call_id, "retailer_id": retailer_id, "card": card})
         self.say(self.agent.opening(), voice, {})
 
     def heard_audio(self, audio: bytes, mime: str, seconds: float, voice: bool) -> None:
