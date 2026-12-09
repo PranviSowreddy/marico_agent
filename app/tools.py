@@ -148,6 +148,10 @@ def search_products(s: CallSession, query: str) -> dict:
         s.oms.add_insight(s.call_id, s.retailer_id, "search_miss", {"query": query, "status": res.status})
     if res.status == "exact" and res.candidates and res.candidates[0].available_units == 0:
         _log_lost_demand(s, res.candidates[0].sku_id, "search", query=query)
+    elif res.status in ("ambiguous", "did_you_mean", "needs_pack_choice"):
+        for c in res.candidates:
+            if c.available_units == 0:      # they may have meant this pack: logged as possible lost demand
+                _log_lost_demand(s, c.sku_id, "search_ambiguous", query=query, confidence="possible")
     return {"ok": True, **res.as_dict()}
 
 

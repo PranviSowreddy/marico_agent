@@ -423,3 +423,10 @@ def test_whatsapp_confirmation_outbox_after_order(call, oms):          # feature
     [wa] = [t for t in oms.tasks(call.call_id) if t["kind"] == "whatsapp_confirmation"]
     assert wa["sent"] is False and wa["order_id"].startswith("ORD-")
     assert "Parachute Coconut Oil 500 ml × 10 = ₹1,760" in wa["text"] and "EDIT" in wa["text"]
+
+
+def test_ambiguous_search_with_out_of_stock_pack_logs_possible_lost_demand(call, oms):   # CS03 warning
+    res = call_tool(call, "search_products", {"query": "Livon serum"})
+    assert res["status"] == "ambiguous"
+    [ld] = [i for i in oms.insights(call.call_id) if i["kind"] == "lost_demand"]
+    assert ld["sku_id"] == "P012" and ld["confidence"] == "possible"

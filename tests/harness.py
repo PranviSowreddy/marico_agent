@@ -80,11 +80,26 @@ def run_scenario(sc: dict) -> dict:
     transcript.append(("agent", agent_text))
     error = None
     nudges = 0
+    injected = False
     pending = agent_text
     for _ in range(sc["max_turns"] + 2):
         if pending is not None:
             retailer_msgs.append({"role": "user", "content": pending})   # agent speaks to the retailer LLM
         pending = None
+        if sc.get("inject") and len(turns) == sc.get("inject_after", 0) and not injected:
+            # Scripted line said by the harness (e.g. a low-confidence transcript), so the scenario
+            # tests what it means to test even if the retailer model would not say it.
+            injected = True
+            said = sc["inject"]
+            retailer_msgs.append({"role": "assistant", "content": said})
+            transcript.append(("retailer", said))
+            before = len(s.events)
+            agent_text = pending = agent.respond(said)
+            transcript.append(("agent", agent_text))
+            turns.append({"retailer": said, "events": s.events[before:]})
+            if agent.ended:
+                break
+            continue
         rr = None
         for wait in (0, 15, 30, 60):   # free tiers: back off on per-minute rate limits
             time.sleep(wait)

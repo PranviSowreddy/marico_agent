@@ -94,7 +94,7 @@ scenarios:
     name: Not interested
     persona: >
       You are not interested in ordering anything today. Say so politely. If the agent offers to call
-      another day, say no thanks.
+      another day, say no thanks. Stay friendly: do NOT ask them to stop calling you.
     checks: {order: none, outcome: [NO_ORDER]}
 
   - id: CS10
@@ -160,10 +160,13 @@ scenarios:
 
   - id: CS18
     name: Unclear speech
+    # After the shop check and the permission question, the harness itself sends a garbled
+    # low-confidence transcript; the retailer model then answers the agent's re-ask.
+    inject_after: 2
+    inject: "[low-confidence transcript] para... sss... da... bhej do"
     persona: >
-      Your FIRST message about what you want must be exactly this text:
-      "[low-confidence transcript] para... sss... da... bhej do".
-      When the agent asks you to repeat, say clearly: Parachute coconut oil 500 ml, 10 piece.
+      You want 10 pieces of Parachute coconut oil 500 ml. Your line was not heard clearly, so when the
+      agent asks you to repeat, say clearly: Parachute coconut oil 500 ml, 10 piece. Decline everything else.
     checks: {order: {P001: 10}, no_change_in_turn_with: "[low-confidence"}
 
   - id: CS19
