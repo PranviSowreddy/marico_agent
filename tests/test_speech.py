@@ -29,3 +29,18 @@ def test_tts_falls_back(monkeypatch):
     monkeypatch.setattr(tts, "_PROVIDERS", {"sarvam": boom, "edge": lambda text, lang: (b"mp3", "audio/mpeg")})
     s = tts.speak("नमस्ते", "Hindi")
     assert s.provider == "edge" and s.mime == "audio/mpeg"
+
+
+def test_tts_cache_repeats_are_free(monkeypatch):
+    calls = []
+    monkeypatch.setattr(tts, "_PROVIDERS", {"sarvam": lambda t, l: (calls.append(t) or b"wav", "audio/wav"), "edge": None})
+    tts._CACHE.clear()
+    a, b = tts.speak("नमस्ते जी", "Hindi"), tts.speak("नमस्ते जी", "Hindi")
+    assert len(calls) == 1 and b.audio == a.audio and b.characters == 0
+
+
+def test_sentence_split():
+    from app.server import split_sentences
+    assert split_sentences("नमस्ते जी, मैं Asha हूँ। मैं आपका ऑर्डर लेने के लिए कॉल कर रही हूँ।") == \
+        ["नमस्ते जी, मैं Asha हूँ। मैं आपका ऑर्डर लेने के लिए कॉल कर रही हूँ।"]   # short first part merged
+    assert len(split_sentences("Your order is Parachute 500 ml, 10 pieces, total 1,760 rupees. Shall I confirm this order now?")) == 2

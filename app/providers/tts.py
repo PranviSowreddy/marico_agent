@@ -65,7 +65,21 @@ def _edge(text: str, language: str) -> tuple[bytes, str]:
 _PROVIDERS = {"sarvam": _sarvam, "edge": _edge}
 
 
+_CACHE: dict[tuple[str, str], Speech] = {}   # greeting, "please repeat", closings recur on every call
+
+
 def speak(text: str, language: str = "Hindi") -> Speech:
+    key = (text, language)
+    if key in _CACHE:
+        c = _CACHE[key]
+        return Speech(c.audio, c.mime, c.provider + " (cached)", 0.0, 0)   # 0 chars: nothing billed
+    sp = _speak(text, language)
+    if len(_CACHE) < 500:
+        _CACHE[key] = sp
+    return sp
+
+
+def _speak(text: str, language: str) -> Speech:
     errors = []
     for name in config.TTS_PROVIDERS:
         t0 = time.monotonic()

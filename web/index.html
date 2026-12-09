@@ -169,9 +169,13 @@ function handle(m) {
   else if (m.type === "agent") {
     const t = m.timing || {}; const parts = [m.language];
     if (t.stt_s != null) parts.push(`stt ${t.stt_s}s`); if (t.agent_s != null) parts.push(`agent ${t.agent_s}s`);
-    if (t.tts_s != null) parts.push(`tts ${t.tts_s}s (${m.tts_provider})`); if (m.tts_error) parts.push("tts failed");
-    bubble("agent", m.text, parts.join(" · "));
-    if (m.audio_b64) play(m.audio_b64, m.mime); else afterAgentTurn();
+    lastAgentBubble = bubble("agent", m.text, parts.join(" · "));
+    if (m.audio_parts > 0) expectAudio(m.audio_parts); else afterAgentTurn();
+  }
+  else if (m.type === "audio") {
+    if (m.index === 0 && lastAgentBubble && m.first_audio_s != null)
+      lastAgentBubble.querySelector(".meta").textContent += ` · first audio ${m.first_audio_s}s (${m.provider})`;
+    enqueueAudio(m);
   }
   else if (m.type === "tool") {
     const r = m.result || {}; const ok = r.ok !== false;
@@ -238,11 +242,21 @@ $("textForm").onsubmit = e => {
 };
 
 // ------------------------------------------------------------------ playback (no barge-in: mic paused while Asha speaks)
-function play(b64, mime) {
-  playing = true; stopListening(); $("micState").textContent = "Asha is speaking…";
-  const a = new Audio(`data:${mime};base64,${b64}`);
-  a.onended = a.onerror = () => { playing = false; afterAgentTurn(); };
-  a.play().catch(() => { playing = false; afterAgentTurn(); });
+// A reply arrives as N sentence-sized audio parts; each plays as soon as it and the earlier ones are in.
+let lastAgentBubble = null, expected = 0, nextIndex = 0, parts = {}, partPlaying = false;
+function expectAudio(n) { expected = n; nextIndex = 0; parts = {}; playing = true; stopListening();
+  $("micState").textContent = "Asha is speaking…"; }
+function enqueueAudio(m) { parts[m.index] = m; playNext(); }
+function playNext() {
+  if (partPlaying) return;
+  if (nextIndex >= expected) { playing = false; afterAgentTurn(); return; }
+  const m = parts[nextIndex]; if (!m) return;            // wait for this part to arrive
+  nextIndex++;
+  if (m.error || !m.audio_b64) { playNext(); return; }
+  partPlaying = true;
+  const a = new Audio(`data:${m.mime};base64,${m.audio_b64}`);
+  a.onended = a.onerror = () => { partPlaying = false; playNext(); };
+  a.play().catch(() => { partPlaying = false; playNext(); });
 }
 function afterAgentTurn() {
   if (!callActive) return;
@@ -283,7 +297,7 @@ function onFrame(f) {
     frames.push(f);
     silentFrames = level < thr ? silentFrames + 1 : 0;
     const secs = frames.length * frameSec();
-    if (silentFrames * frameSec() > 0.9 || secs > 15) finishUtterance();
+    if (silentFrames * frameSec() > 0.7 || secs > 15) finishUtterance();
   }
 }
 function startListening() {

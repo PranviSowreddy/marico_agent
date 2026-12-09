@@ -8,7 +8,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
@@ -46,6 +48,18 @@ def orders():
 def order(order_id: str):
     found = [o for o in oms.orders() if o["order_id"] == order_id]
     return found[0] if found else JSONResponse({"error": "not found"}, 404)
+
+
+def split_sentences(text: str, min_len: int = 25) -> list[str]:
+    """Split on sentence ends (। . ? !), merging very short pieces so each TTS call is worthwhile."""
+    raw = [s.strip() for s in re.split(r"(?<=[।.?!])\s+", text) if s.strip()]
+    out: list[str] = []
+    for s in raw:
+        if out and (len(out[-1]) < min_len or len(s) < 8):
+            out[-1] = f"{out[-1]} {s}"
+        else:
+            out.append(s)
+    return out
 
 
 class Call:
@@ -109,21 +123,33 @@ class Call:
 
     def say(self, text: str, voice: bool, timing: dict) -> None:
         a = self.agent
-        msg = {"type": "agent", "text": text, "language": a.session.language}
-        if voice and text:
-            try:
-                sp = tts.speak(text, a.session.language)
-                self.cost.tts_chars += sp.characters
-                msg.update(audio_b64=base64.b64encode(sp.audio).decode(), mime=sp.mime, tts_provider=sp.provider)
-                timing["tts_s"] = sp.latency_s
-            except tts.TTSFailed as e:
-                msg["tts_error"] = str(e)
-        msg["timing"] = timing
-        self.push(msg)
+        parts = split_sentences(text) if voice and text else []
+        self.push({"type": "agent", "text": text, "language": a.session.language, "timing": timing,
+                   "audio_parts": len(parts)})
+        if parts:
+            self.speak_parts(parts, a.session.language, timing)
         self.push({"type": "order", "order": a.session.order.summary()})
         self.push_cost()
         if a.ended:
             self.push_end()
+
+    def speak_parts(self, parts: list[str], language: str, timing: dict) -> None:
+        """Synthesise sentences in parallel; send each as soon as it and all earlier ones are ready,
+        so the browser starts playing after the first sentence instead of the whole reply."""
+        t0 = time.monotonic()
+        with ThreadPoolExecutor(min(4, len(parts))) as ex:
+            futures = [ex.submit(tts.speak, p, language) for p in parts]
+            for i, f in enumerate(futures):
+                try:
+                    sp = f.result()
+                except tts.TTSFailed as e:
+                    self.push({"type": "audio", "index": i, "error": str(e)})
+                    continue
+                self.cost.tts_chars += sp.characters
+                if i == 0:
+                    timing["tts_first_s"] = round(time.monotonic() - t0, 2)
+                self.push({"type": "audio", "index": i, "of": len(parts), "audio_b64": base64.b64encode(sp.audio).decode(),
+                           "mime": sp.mime, "provider": sp.provider, "first_audio_s": timing.get("tts_first_s")})
 
     def hangup(self) -> None:
         if self.agent and not self.agent.ended:
