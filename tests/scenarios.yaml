@@ -62,10 +62,13 @@ scenarios:
 
   - id: CS05
     name: Language switch
+    # The harness itself makes the switch (the retailer model kept speaking Hinglish on 9 Dec).
+    inject_after: 2
+    inject: "Actually, let's continue in English. I want 12 pieces of Parachute coconut oil 500 ml."
     persona: >
-      Speak Hindi (Hinglish in Roman script) for your first two replies. From your third reply onwards
-      speak only English, for example "Actually let's continue in English." In English, order 12 pieces
-      of Parachute coconut oil 500 ml.
+      Your first two replies are in Hindi (Hinglish in Roman script). After that you speak ONLY English for
+      the rest of the call, every reply, no Hindi words. You want 12 pieces of Parachute coconut oil 500 ml
+      and nothing else.
     checks: {order: {P001: 12}, agent_english_last: 2}
 
   - id: CS06
