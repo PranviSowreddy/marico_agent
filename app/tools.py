@@ -239,12 +239,28 @@ def log_market_insight(s: CallSession, kind: str, details: str) -> dict:
     return {"ok": True, "message": "Noted. Thank them for the information; do not force an order."}
 
 
+# Outcomes for which ending with unconfirmed items is legitimate (the retailer moved on).
+_CAN_DROP_ITEMS = {"CALLBACK", "ESCALATED", "DNC", "WRONG_PERSON", "DECLINED"}
+
+
 def end_call(s: CallSession, outcome: str) -> dict:
     outcome = outcome.upper()
     if outcome not in OUTCOMES:
         return {"ok": False, "error": "bad_outcome", "message": f"Outcome must be one of {sorted(OUTCOMES)}."}
     if outcome == "ORDER_PLACED" and not s.order_id:
         return {"ok": False, "error": "no_order", "message": "No order was confirmed in this call."}
+    if s.order.lines and not s.order_id and outcome not in _CAN_DROP_ITEMS:
+        return {"ok": False, "error": "unconfirmed_order",
+                "message": "The order has items that were never confirmed. Read the order back and ask for "
+                           "confirmation. Only if the retailer says they do not want it, end with DECLINED."}
+    return close_call(s, outcome)
+
+
+def close_call(s: CallSession, outcome: str) -> dict:
+    """Always closes (also used when the retailer hangs up). Unconfirmed items are logged, not ordered."""
+    if s.order.lines and not s.order_id:
+        s.oms.add_insight(s.call_id, s.retailer_id, "unconfirmed_order_dropped",
+                          {"lines": dict(s.order.lines), "outcome": outcome})
     s.outcome = s.outcome if s.outcome in ("DNC", "WRONG_PERSON") else outcome
     s.oms.save_call(s.call_id, s.retailer_id, {"outcome": s.outcome, "order_id": s.order_id,
                                                 "events": s.events, "language": s.language})

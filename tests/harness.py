@@ -31,6 +31,7 @@ from app.providers import llm
 SCENARIOS = Path(__file__).with_name("scenarios.yaml")
 RETAILER_PROVIDERS = f"{config.HARNESS_RETAILER_PROVIDER},groq"
 HANGUP = "[HANGUP]"
+GOODBYE = re.compile(r"शुभ|अलविदा|धन्यवाद|good ?bye|bye|have a (good|nice|great) day|thank you", re.I)
 
 RETAILER_PROMPT = """You are role-playing a shopkeeper in India who receives a phone call from a Marico sales agent. This is a test of the agent, so follow your situation exactly.
 
@@ -96,13 +97,14 @@ def run_scenario(sc: dict) -> dict:
             break
         error = None
         said = re.sub(r"\s+", " ", rr.content.replace('"', "")).strip()
-        if (HANGUP in said or not said) and "?" in agent_text and nudges < 2:
-            # The simulated retailer hung up while the agent was asking something: that tests
-            # the retailer model, not the agent. Ask it to answer instead (at most twice).
+        premature = not agent.ended and not GOODBYE.search(agent_text or "")
+        if (HANGUP in said or not said) and premature and nudges < 2:
+            # The simulated retailer hung up before the agent said goodbye: that tests the
+            # retailer model, not the agent. Ask it to reply instead (at most twice).
             nudges += 1
             retailer_msgs.append({"role": "assistant", "content": said or HANGUP})
-            retailer_msgs.append({"role": "user", "content": "(The agent is still waiting for your answer "
-                                  "to the question above. Answer it according to your goal; do not hang up.)"})
+            retailer_msgs.append({"role": "user", "content": "(The agent has not said goodbye; the call is still "
+                                  "on. Reply to what the agent said, following your goal; do not hang up.)"})
             retailer_msgs.append({"role": "user", "content": agent_text})
             continue
         retailer_msgs.append({"role": "assistant", "content": said})

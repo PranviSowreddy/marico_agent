@@ -243,3 +243,11 @@ def test_oos_logged_once_from_search_stock_or_add(call, oms):
     call_tool(call, "add_item", {"sku_id": "P012", "quantity": 5})
     lost = [i for i in oms.insights(call.call_id) if i["kind"] == "lost_demand"]
     assert len(lost) == 1 and lost[0]["sku_id"] == "P012"
+
+
+def test_cannot_end_with_unconfirmed_items(call, oms):                  # CS18 run 4
+    call_tool(call, "add_item", {"sku_id": "P001", "quantity": 10})
+    assert call_tool(call, "end_call", {"outcome": "NO_ORDER"})["error"] == "unconfirmed_order"
+    assert call_tool(call, "end_call", {"outcome": "DECLINED"})["ok"]
+    dropped = [i for i in oms.insights(call.call_id) if i["kind"] == "unconfirmed_order_dropped"]
+    assert dropped and oms.orders(call.call_id) == []

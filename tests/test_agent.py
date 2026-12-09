@@ -36,11 +36,11 @@ def oms(tmp_path):
 
 def test_full_order_through_agent_loop(oms):
     chat = scripted(
-        [call("verify_identity", confirmed=True)], "Dhanyavaad ji. Do minute hain?",
+        [call("verify_identity", confirmed=True)], "धन्यवाद जी। दो मिनट हैं?",
         [call("add_item", sku_id="P001", quantity=10)],
         [call("update_item", sku_id="P001", quantity=15)],
-        [call("read_back_order")], "Parachute 500 ml, 15 piece. Confirm karun?",
-        [call("confirm_order")], [call("end_call", outcome="ORDER_PLACED")], "Dhanyavaad!",
+        [call("read_back_order")], "Parachute 500 ml, 15 पीस। कन्फ़र्म करूँ?",
+        [call("confirm_order")], [call("end_call", outcome="ORDER_PLACED")], "धन्यवाद जी!",
     )
     a = Agent("R003", oms, chat=chat)
     a.opening()
@@ -54,7 +54,7 @@ def test_full_order_through_agent_loop(oms):
 
 
 def test_tool_error_is_fed_back_not_raised(oms):
-    chat = scripted([call("add_item", sku_id="P001", quantity=5)], "Pehle confirm kijiye aap kaun hain.")
+    chat = scripted([call("add_item", sku_id="P001", quantity=5)], "पहले बताइए, आप कौन बोल रहे हैं?")
     a = Agent("R003", oms, chat=chat)
     a.respond("5 Parachute bhej do")
     tool_msg = [m for m in a.messages if m["role"] == "tool"][0]
@@ -64,16 +64,16 @@ def test_tool_error_is_fed_back_not_raised(oms):
 
 def test_malformed_arguments_become_error(oms):
     bad = {"id": "x", "name": "search_products", "arguments": "{not json"}
-    a = Agent("R003", oms, chat=scripted([bad], "Sorry ji, phir se boliye?"))
-    assert a.respond("parachute") == "Sorry ji, phir se boliye?"
+    a = Agent("R003", oms, chat=scripted([bad], "माफ़ कीजिए जी, फिर से बोलिए?"))
+    assert a.respond("parachute") == "माफ़ कीजिए जी, फिर से बोलिए?"
     assert "bad_arguments" in [m for m in a.messages if m["role"] == "tool"][0]["content"]
 
 
 def test_tool_rounds_are_capped(oms):
-    steps = [[call("check_stock", sku_id="P001")]] * config.MAX_TOOL_ROUNDS + ["Stock hai ji."]
+    steps = [[call("check_stock", sku_id="P001")]] * config.MAX_TOOL_ROUNDS + ["स्टॉक है जी।"]
     chat = scripted(*steps)
     a = Agent("R003", oms, chat=chat)
-    assert a.respond("stock?") == "Stock hai ji."
+    assert a.respond("stock?") == "स्टॉक है जी।"
     assert chat.seen[-1]["tools"] is False  # last round forced to speak
 
 
@@ -257,3 +257,36 @@ def test_written_end_call_closes_call_with_code_outcome(oms):
     a = Agent("R003", oms, chat=chat)
     assert a.respond("bas, kuch nahi chahiye") == "धन्यवाद जी!"
     assert a.ended and a.session.outcome == "NO_ORDER"
+
+
+def test_goodbye_with_unconfirmed_items_is_refused(oms):
+    from app.tools import call_tool
+    replies = iter([LLMReply("धन्यवाद जी!", [], "f", "f", wants_end=True),
+                    LLMReply("आपका ऑर्डर: Parachute 500 ml, 10 पीस। कन्फ़र्म करूँ?", [], "f", "f")])
+    a = Agent("R003", oms, chat=lambda m, t=None, **_: next(replies))
+    call_tool(a.session, "verify_identity", {"confirmed": True})
+    call_tool(a.session, "add_item", {"sku_id": "P001", "quantity": 10})
+    assert "कन्फ़र्म" in a.respond("aur kuch nahi")
+    assert not a.ended
+
+
+def test_language_mismatch():
+    from app.language import mismatch
+    assert mismatch("Parachute Coconut Oil 500 ml – 10 units, कुल 1,760 rupees. क्या मैं इस ऑर्डर की पुष्टि करूँ?", "English")
+    assert not mismatch("Parachute Coconut Oil 500 ml, 10 units, total 1,760 rupees. Shall I confirm?", "English")
+    assert not mismatch("आपके ऑर्डर में Parachute Coconut Oil 500 ml के 15 पीस हैं, कुल 2,640 rupees।", "Hindi")
+    assert mismatch("Your order has Parachute Coconut Oil 500 ml, 15 pieces. Confirm?", "Hindi")
+
+
+def test_wrong_language_reply_is_rewritten(oms):
+    replies = iter([LLMReply("Parachute 500 ml – 10 units, कुल 1,760 rupees. क्या मैं पुष्टि करूँ?", [], "f", "f"),
+                    LLMReply("Parachute 500 ml, 10 units, total 1,760 rupees. Shall I confirm?", [], "f", "f")])
+    a = Agent("R003", oms, chat=lambda m, t=None, **_: next(replies))
+    out = a.respond("Yes, that's all, please read it back.")
+    assert out.startswith("Parachute 500 ml, 10 units") and a.messages[-1]["content"] == out
+
+
+def test_pack_choice_message_has_stock():
+    from app.catalog import search
+    r = search("10 litre Saffola Gold", "R003").as_dict()
+    assert "10 x 1 litre (13 in stock)" in r["message"] and "2 x 5 litre (7 in stock)" in r["message"]

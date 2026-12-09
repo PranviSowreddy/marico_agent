@@ -40,6 +40,20 @@ def detect(text: str, preferred: str = "Hindi", current: str | None = None) -> s
     return "Hindi" if hits >= 2 or (hits == 1 and len(words) <= 4) else "English"
 
 
+def mismatch(text: str, lang: str) -> bool:
+    """True if a reply is clearly in the wrong script: Devanagari in an English reply, or a Hindi
+    reply written mostly in Latin letters (brand names alone do not count)."""
+    dev = len(re.findall(r"[\u0900-\u097F]", text or ""))
+    lat = len(re.findall(r"[A-Za-z]", text or ""))
+    if dev + lat < 12:
+        return False
+    if lang == "English":
+        return dev > 0.15 * (dev + lat)
+    if lang in ("Hindi", "Marathi"):
+        return dev < 0.35 * (dev + lat)
+    return False
+
+
 def reply_instruction(lang: str) -> str:
     extra = " Write it in Devanagari script; keep brand names and pack sizes in English letters." \
         if lang == "Hindi" else ""

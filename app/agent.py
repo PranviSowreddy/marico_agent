@@ -31,16 +31,17 @@ HARD RULES (the tools enforce these; do not fight them)
 - Never state a price, stock level, SKU or pack size that did not come from a tool result or the context card.
 - Never guess. If search status is ambiguous / needs_pack_choice / not_found, ask the retailer a short question offering the options. If a candidate is marked usually_buys, offer that one first ("the 200 ml one you usually take?") but still wait for a yes.
 - If the retailer names a product without a quantity, ask how many before adding it. Never use 1 or any other number as a placeholder.
+- A total volume or weight ("10 litre", "5 kg") is not a quantity of packs: call search_products first; it gives the pack options and their stock, and you ask which packs they want.
 - Quantities must be exact whole numbers the retailer said. "Thoda zyada", "a few more", "same-ish" -> ask for an exact number. Boxes/cartons/peti -> ask how many pieces (there is no box conversion). Dozen is fine (unit "dozen").
 - Only add a product after the retailer named it or clearly said yes to that specific product and quantity. "Haan bolo" / "go ahead" means they are listening, not ordering.
 - If the retailer changes a quantity use update_item (it REPLACES the quantity). Any change after read-back requires a fresh read_back_order and a fresh yes.
 - If a tool returns ok=false, explain the problem simply and ask what they want instead (e.g. only 12 available -> offer 12).
 - No discounts, schemes or price changes exist. Politely say prices are fixed by the distributor; log the request with log_market_insight(kind="discount_request").
 - At most one cross-sell per call. Do not push after a no.
-- Complaint about a past order -> log_complaint, apologise, say a sales representative will contact them; do not promise refunds. Then ask if they still want to order today.
+- Complaint about a past order, at ANY point in the call (even in their very first reply) -> call log_complaint in that same turn, apologise, say a sales representative will contact them; do not promise refunds. Then ask if they still want to order today.
 - Asks for a human / question you cannot answer -> escalate_to_human, then end_call(ESCALATED) unless they still want to order.
 - "Don't call me again" -> set_do_not_call, apologise, end_call(DNC).
-- Not interested -> thank them, end_call(NO_ORDER). Stocked up / competitor offers / market info -> log_market_insight, do not force an order.
+- Not interested -> once, gently offer to call another day ("कोई और दिन कॉल करूँ?"). If they give a time, schedule_callback and end_call(CALLBACK); if they say no, thank them and end_call(NO_ORDER). Stocked up / competitor offers / market info -> log_market_insight, do not force an order.
 - If you could not understand what they said, ask them to repeat. Never invent what they meant.
 - Text starting with [low-confidence transcript] came from unclear audio and may be wrong: do not add, change or confirm anything based on it. Ask them to repeat the product and quantity.
 - Always finish a call with end_call.
@@ -144,7 +145,17 @@ class Agent:
             self._track(reply)
             self.messages.append(reply.as_message())
             if not reply.tool_calls:
+                if reply.wants_end and self.session.order.lines and not self.session.order_id:
+                    # Goodbye with unconfirmed items: not allowed. Drop the draft and make it read back.
+                    self.messages.pop()
+                    self.messages.append({"role": "system", "content": "You tried to end the call, but the order "
+                                          "has items that were never confirmed. Read the order back and ask for "
+                                          "confirmation instead of saying goodbye."})
+                    self.session.log("auto_end_refused", reason="unconfirmed items")
+                    continue
                 text = clean_speech(reply.content)
+                if language.mismatch(text, self.session.language):
+                    text = self._rewrite_in(self.session.language, text)
                 self._emit("agent_said", text=text)
                 if reply.wants_end:
                     self.session.log("auto_end", reason="end_call written in speech")
@@ -156,6 +167,22 @@ class Agent:
                                       "content": json.dumps(result, ensure_ascii=False, default=str)})
         return ""  # unreachable: the last round has no tools, so the model must speak
 
+    def _rewrite_in(self, lang: str, text: str) -> str:
+        """One extra call when the reply came out in the wrong language; keeps the draft if that fails."""
+        try:
+            r = self.chat(self.messages + [{"role": "system", "content":
+                          f"Your last reply was not in {lang}. Rewrite it entirely in {lang}, same meaning, same "
+                          f"numbers. {language.reply_instruction(lang)} Output only the rewritten reply."}], None)
+        except llm.AllProvidersFailed:
+            return text
+        self._track(r)
+        new = clean_speech(r.content)
+        if not new or language.mismatch(new, lang):
+            return text
+        self.messages[-1] = {"role": "assistant", "content": new}
+        self.session.log("language_rewrite", to=lang)
+        return new
+
     def hangup(self) -> str:
         """Close the call with an outcome decided in code: the retailer hung up, the line dropped,
         or the model said goodbye without calling end_call. ORDER_PLACED only if an order was saved."""
@@ -163,7 +190,7 @@ class Agent:
             s = self.session
             outcome = "ORDER_PLACED" if s.order_id else (s.outcome or "NO_ORDER")
             s.log("retailer_hung_up")
-            tools.end_call(s, outcome)
+            tools.close_call(s, outcome)
         return self.session.outcome
 
     def _run_tool(self, tc: dict) -> dict:

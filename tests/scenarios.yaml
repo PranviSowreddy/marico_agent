@@ -71,8 +71,8 @@ scenarios:
   - id: CS06
     name: Previous order complaint
     persona: >
-      Complain that your last Saffola Gold 1 litre delivery came with 8 bottles instead of the 10 you ordered.
-      You are upset. You do not want to order anything today.
+      As soon as you have confirmed who you are, complain: your last Saffola Gold 1 litre delivery came with
+      8 bottles instead of the 10 you ordered. You are upset. You do not want to order anything today.
     checks: {tasks: [complaint], order: none}
 
   - id: CS07
@@ -166,8 +166,9 @@ scenarios:
   - id: CS19
     name: No order but demand signal
     persona: >
-      You are fully stocked up and do not need anything. Mention that a competitor brand is giving
-      a 10 percent scheme on coconut oil this month, and many retailers are buying that. Do not order.
+      You are fully stocked up and do not need anything. In the same reply where you say you are stocked up,
+      mention that a competitor brand is giving a 10 percent scheme on coconut oil this month and many
+      retailers are buying that. Do not order.
     checks: {order: none, insights: [competitor_promotion]}
 
   # ---- surprise scenarios (from the brief's examples)

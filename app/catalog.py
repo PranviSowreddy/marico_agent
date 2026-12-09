@@ -254,8 +254,15 @@ def search(query: str, retailer_id: str | None = None, store: Store | None = Non
     cands.sort(key=lambda c: (not c.usually_buys, c.available_units == 0, c.sku_id))
 
     if pack_options:
+        stock = {c.sku_id: c.available_units for c in cands}
+        for o in pack_options:
+            o["available_units"] = stock.get(o["sku_id"], 0)
+            o["enough_stock"] = o["available_units"] >= o["units_needed"]
+        opts = " or ".join(f"{o['units_needed']} x {o['pack_size']} ({o['available_units']} in stock)"
+                           for o in pack_options)
         return SearchResult("needs_pack_choice", query, cands, pack_options=pack_options,
-                            message="Retailer gave a total volume. Ask which pack size they want.")
+                            message=f"Retailer gave a total volume. Do not add anything yet. Ask which packs "
+                                    f"they want: {opts}. Use these stock numbers exactly.")
     if len(cands) == 1:
         return SearchResult("exact", query, cands, likely=cands[0].sku_id)
 
