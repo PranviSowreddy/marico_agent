@@ -50,6 +50,9 @@ LLM_PROVIDERS = [
      "key_env": "GEMINI_API_KEY", "model": "gemini-3.5-flash-lite", "extra_body": {}},
     {"name": "gemini_flash", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
      "key_env": "GEMINI_API_KEY", "model": "gemini-3.5-flash", "extra_body": {}, "harness_only": True},
+    # Claude Haiku 5.5 via OpenRouter: opt-in, e.g. LLM_ONLY=haiku,openrouter,groq (A/B against gpt-oss).
+    {"name": "haiku", "base_url": "https://openrouter.ai/api/v1",
+     "key_env": "OPENROUTER_API_KEY", "model": "anthropic/claude-haiku-5.5", "extra_body": {}, "harness_only": True},
     # Separate Groq quota from gpt-oss-120b, so the simulated retailer never starves the agent's fallback.
     {"name": "groq_small", "base_url": "https://api.groq.com/openai/v1",
      "key_env": "GROQ_API_KEY", "model": "openai/gpt-oss-20b",
@@ -84,8 +87,12 @@ STT_VOCAB = "Marico, Parachute, Saffola, Saffola Gold, Saffola Oats, Livon, Set 
 # LLM: OpenRouter list price for openai/gpt-oss-120b (checked 8 Dec 2026). Speech rates are
 # ASSUMPTIONS to verify on sarvam.ai/pricing before quoting them; the UI labels cost as "est.".
 USD_INR = 85.0
-LLM_USD_PER_M_INPUT = 0.09
+LLM_USD_PER_M_INPUT = 0.09            # default (gpt-oss-120b) when a model is not in the table below
 LLM_USD_PER_M_OUTPUT = 0.36
+LLM_PRICES_USD_PER_M = {              # (input, output), OpenRouter list prices checked 9 Dec 2026
+    "openai/gpt-oss-120b": (0.09, 0.36), "anthropic/claude-haiku-5.5": (0.10, 0.50),
+    "openai/gpt-oss-20b": (0.0, 0.0), "gemini-3.5-flash-lite": (0.0, 0.0),   # free tiers
+}
 STT_INR_PER_MIN = 0.50            # assumption: Sarvam STT ~ Rs 30 / audio hour
 TTS_INR_PER_1K_CHARS = 1.50       # assumption: Sarvam TTS ~ Rs 15 / 10k characters
 HUMAN_TELECALLER_INR_PER_CALL = 25.0   # assumption for comparison: salary+overhead / calls per day

@@ -164,7 +164,7 @@ class Agent:
             public_card=json.dumps(card, ensure_ascii=False))}]
         self.session.language = language.allowed(self.session.language)   # Hindi or English only
         self.preferred_language = self.session.language
-        self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "llm_calls": 0}
+        self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "llm_calls": 0, "llm_usd": 0.0, "models": {}}
         self.on_event: Callable[[dict], None] | None = None  # UI hook (M4)
         self._last_spoken: str | None = None
 
@@ -412,6 +412,11 @@ class Agent:
         self.usage["prompt_tokens"] += r.prompt_tokens
         self.usage["completion_tokens"] += r.completion_tokens
         self.usage["llm_calls"] += 1
+        pin, pout = config.LLM_PRICES_USD_PER_M.get(r.model, (config.LLM_USD_PER_M_INPUT, config.LLM_USD_PER_M_OUTPUT))
+        if r.provider.startswith("groq") or r.provider.startswith("gemini"):
+            pin = pout = 0.0                                   # free tiers
+        self.usage["llm_usd"] += (r.prompt_tokens * pin + r.completion_tokens * pout) / 1e6
+        self.usage["models"][r.model] = self.usage["models"].get(r.model, 0) + 1
         self.session.log("llm", provider=r.provider, model=r.model, latency_s=r.latency_s,
                          prompt_tokens=r.prompt_tokens, completion_tokens=r.completion_tokens,
                          fallback_errors=r.errors)

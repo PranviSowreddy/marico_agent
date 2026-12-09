@@ -176,6 +176,7 @@ class Call:
     def push_cost(self) -> None:
         u = self.agent.usage
         self.cost.prompt_tokens, self.cost.completion_tokens = u["prompt_tokens"], u["completion_tokens"]
+        self.cost.llm_usd = u["llm_usd"]
         self.push({"type": "cost", "cost": self.cost.breakdown()})
 
     def push_end(self) -> None:
