@@ -25,6 +25,13 @@ def call(oms):
     return s
 
 
+def read_back(s):
+    """Real flow: the one cross-sell is offered before the read-back (code requires it)."""
+    if not s.cross_sell_offered and s.order.lines:
+        call_tool(s, "offer_cross_sell", {})
+    return call_tool(s, "read_back_order", {})
+
+
 # ---------------------------------------------------------------- data
 def test_data_loads():
     s = get_store()
@@ -64,7 +71,7 @@ def test_ten_litres_pack_options():
 # ---------------------------------------------------------------- order rules
 def test_happy_path_order(call, oms):                                   # CS01
     assert call_tool(call, "add_item", {"sku_id": "P001", "quantity": 15})["ok"]
-    assert call_tool(call, "read_back_order", {})["total_value_inr"] == 15 * 176
+    assert read_back(call)["total_value_inr"] == 15 * 176
     res = call_tool(call, "confirm_order", {})
     assert res["ok"]
     rec = oms.orders(call.call_id)[0]
@@ -80,10 +87,10 @@ def test_confirm_requires_read_back(call):
 
 def test_quantity_change_needs_new_read_back(call):                      # CS04 / CS17
     call_tool(call, "add_item", {"sku_id": "P001", "quantity": 10})
-    call_tool(call, "read_back_order", {})
+    read_back(call)
     call_tool(call, "update_item", {"sku_id": "P001", "quantity": 15})
     assert call_tool(call, "confirm_order", {})["error"] == "needs_read_back"
-    call_tool(call, "read_back_order", {})
+    read_back(call)
     res = call_tool(call, "confirm_order", {})
     assert res["order"]["lines"][0]["quantity_units"] == 15
 
@@ -232,7 +239,7 @@ def test_replenishment_cross_sell_uses_last_order_rule():
 
 def test_second_confirm_says_already_confirmed(call):
     call_tool(call, "add_item", {"sku_id": "P001", "quantity": 10})
-    call_tool(call, "read_back_order", {})
+    read_back(call)
     assert call_tool(call, "confirm_order", {})["ok"]
     assert call_tool(call, "confirm_order", {})["error"] == "already_confirmed"
 
@@ -356,3 +363,23 @@ def test_history_needs_shop_confirmation(oms, heard, ok):
 def test_misheard_brand_gets_did_you_mean(query, status, first):
     r = search(query, "R003")
     assert r.status == status and r.candidates[0].sku_id == first
+
+
+def test_update_item_on_new_product_gets_add_guards(call):              # replay 9 Dec
+    call.last_agent_text, call.last_retailer_text = "दो मिनट बात हो सकती है?", "Haan, boliye"
+    assert call_tool(call, "update_item", {"sku_id": "P009", "quantity": 13})["error"] == "not_requested"
+
+
+def test_declined_product_is_not_added_unless_named(call):
+    call.declined.add("P010")
+    call.last_agent_text, call.last_retailer_text = "Saffola Oats 1 kg के 7 भेज दूँ?", "haan 9 bhej do"
+    assert call_tool(call, "add_item", {"sku_id": "P010", "quantity": 9})["error"] == "not_requested"
+    call.last_retailer_text = "achha Saffola Oats 1 kg 9 bhej do"          # they ask for it themselves
+    assert call_tool(call, "add_item", {"sku_id": "P010", "quantity": 9})["ok"]
+
+
+def test_cross_sell_comes_before_read_back(call):
+    call_tool(call, "add_item", {"sku_id": "P001", "quantity": 10})
+    assert call_tool(call, "read_back_order", {})["error"] == "cross_sell_first"
+    call_tool(call, "offer_cross_sell", {})
+    assert call_tool(call, "read_back_order", {})["ok"]

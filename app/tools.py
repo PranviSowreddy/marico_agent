@@ -40,6 +40,7 @@ class CallSession:
     last_retailer_text: str | None = None
     last_agent_text: str | None = None
     lost_demand_logged: set = field(default_factory=set)
+    declined: set = field(default_factory=set)       # SKUs the retailer said no to after a suggestion
 
     def __post_init__(self):
         self.order = Order(self.retailer_id, self.store)
@@ -195,6 +196,8 @@ def _requested(s: CallSession, sku_id: str) -> bool:
         return False
     if catalog.mentions(said, sku_id, s.store):
         return True
+    if sku_id in s.declined:
+        return False                     # they already said no to it; only their own words reopen it
     proposed = s.last_agent_text and catalog.mentions(s.last_agent_text, sku_id, s.store)
     # A yes, or an answer with a quantity ("2 cans", "das"), to the product the agent just named.
     return bool(proposed and (_YES.search(said) or _SAID_QTY.search(said)) and not _NO.search(said))
@@ -248,6 +251,8 @@ def add_item(s: CallSession, sku_id: str, quantity, unit: str = "piece") -> dict
 
 
 def update_item(s: CallSession, sku_id: str, quantity, unit: str = "piece") -> dict:
+    if sku_id not in s.order.lines:
+        return add_item(s, sku_id, quantity, unit)   # a new product: same checks as add_item
     return _order_op(s, s.order.update_item, sku_id, quantity, unit)
 
 
@@ -256,6 +261,10 @@ def remove_item(s: CallSession, sku_id: str) -> dict:
 
 
 def read_back_order(s: CallSession) -> dict:
+    if s.identity_verified and s.order.lines and not s.cross_sell_offered and \
+            recommend.cross_sell(s.retailer_id, s.store, exclude=set(s.order.lines)):
+        return {"ok": False, "error": "cross_sell_first",
+                "message": "Before the read-back, call offer_cross_sell once and suggest it in one neutral sentence."}
     return _order_op(s, s.order.read_back)
 
 

@@ -39,6 +39,7 @@ def test_full_order_through_agent_loop(oms):
         [call("verify_identity", confirmed=True)], "धन्यवाद जी। दो मिनट हैं?",
         [call("add_item", sku_id="P001", quantity=10)],
         [call("update_item", sku_id="P001", quantity=15)],
+        [call("offer_cross_sell")], [call("record_cross_sell_response", accepted=False)],
         [call("read_back_order")], "Parachute 500 ml, 15 पीस। कन्फ़र्म करूँ?",
         [call("confirm_order")], [call("end_call", outcome="ORDER_PLACED")], "धन्यवाद जी!",
     )
@@ -50,7 +51,7 @@ def test_full_order_through_agent_loop(oms):
     assert a.ended and a.session.outcome == "ORDER_PLACED"
     [order] = oms.orders(a.session.call_id)
     assert order["lines"][0]["quantity_units"] == 15
-    assert a.usage["llm_calls"] == 9  # greeting is a template, no LLM call
+    assert a.usage["llm_calls"] == 11  # greeting is a template, no LLM call
 
 
 def test_tool_error_is_fed_back_not_raised(oms):
@@ -362,3 +363,12 @@ def test_misheard_brand_hint_reaches_llm(oms):
 def test_greeting_is_warm_and_checks_shop(oms):
     text = Agent("R003", oms, chat=scripted()).opening()
     assert "AI" in text and "Friends Provisions" in text and "कैसे हैं" not in text
+
+
+def test_no_after_suggestion_is_remembered(oms):
+    from app.tools import call_tool
+    a = Agent("R003", oms, chat=scripted("ठीक है जी। पिछली बार Saffola Gold 1 litre के 9 लिए थे, इस बार भी 9?"))
+    call_tool(a.session, "verify_identity", {"confirmed": True})
+    a._last_spoken = "पिछली बार आपने Saffola Oats 1 kg के 7 लिये थे, इस बार भी 7 भेज दूँ?"
+    a.respond("Nahi, abhi nahi")
+    assert a.session.declined == {"P010"}

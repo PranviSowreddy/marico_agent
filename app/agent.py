@@ -35,7 +35,12 @@ HARD RULES (the tools enforce these; do not fight them)
 - Never guess a product. If search says ambiguous / needs_pack_choice / did_you_mean / not_found, ask a short question offering the options ("क्या आपका मतलब Saffola Gold से है?"). If a candidate is marked usually_buys, offer it first, but wait for a yes.
 - A pack size ("1 litre", "500 ml", "1 kg") is not a quantity: "Saffola Gold 1 litre" means the 1 litre pack; ask how many. Never use 1 or any number as a placeholder.
 - A total volume or weight ("10 litre", "5 kg"): call search_products first; it gives the pack options with stock; ask which packs they want.
-- Quantities must be exact whole numbers the retailer said or accepted. "Thoda zyada", "a few more" -> ask for an exact number. Boxes/cartons/peti -> ask how many pieces (no box conversion exists). Dozen is fine (unit "dozen").
+- Boxes/cartons/peti: ask how many pieces they want. Never suggest or assume what a box contains (not "2 boxes = 2 units?").
+- Call search_products with the retailer's own words ("Livon serum"), not a pack you picked.
+- If they ask for more than the stock, say clearly that only N are available and ask if N is fine; never cap silently.
+- If they say no to the read-back, ask what they want to change; do not end the call.
+- After a no to a suggested product, never offer it again in this call.
+- Quantities must be exact whole numbers the retailer said or accepted. "Thoda zyada", "a few more" -> ask for an exact number. Dozen is fine (unit "dozen").
 - "Haan bolo" / "go ahead" means they are listening, not ordering.
 - A quantity change uses update_item (it REPLACES the quantity). Any change after read-back needs a fresh read-back and a fresh yes.
 - If a tool returns ok=false, explain simply and ask what they want instead (e.g. only 13 available -> offer 13).
@@ -167,6 +172,10 @@ class Agent:
         if human_asked:
             hint["content"] += (" The retailer asked for a human: call escalate_to_human now and tell them a sales "
                                 "representative will call them back. Do not keep selling.")
+        declined = self._note_declined(retailer_text)
+        if declined:
+            hint["content"] += (f" The retailer just declined {declined}: do not offer it again, move to the next "
+                                "product.")
         near = catalog.near_misses(retailer_text, self.session.store)
         if near:
             hint["content"] += " " + near
@@ -216,6 +225,24 @@ class Agent:
         if said and not any(e["kind"] == "complaint" for e in self.session.events):
             tools.log_complaint(self.session, f"(auto-logged from retailer's words) {retailer_text}")
             self.session.log("complaint_auto_logged")
+
+    def _note_declined(self, retailer_text: str) -> str | None:
+        """If the agent's last turn proposed a product and the retailer said no, remember it (code), so it
+        is not offered or added again unless the retailer asks for it themselves."""
+        s = self.session
+        if not self._last_spoken or not tools._NO.search(retailer_text):
+            return None
+        names = []
+        for sku in s.store.products:
+            if sku not in s.order.lines and catalog.mentions(self._last_spoken, sku, s.store) \
+                    and not catalog.mentions(retailer_text, sku, s.store):
+                p = s.store.products[sku]
+                if p["Product_Name"].split()[-1].lower() in self._last_spoken.lower():   # the product, not just the brand
+                    s.declined.add(sku)
+                    names.append(p["display"])
+        if names:
+            s.log("declined", skus=sorted(s.declined))
+        return ", ".join(names) or None
 
     def _ensure_escalated(self, asked: bool, retailer_text: str) -> None:
         """A request for a person always creates an escalation task, even if the model missed it."""
