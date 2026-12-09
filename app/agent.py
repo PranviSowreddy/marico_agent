@@ -232,14 +232,16 @@ class Agent:
         s = self.session
         if not self._last_spoken or not tools._NO.search(retailer_text):
             return None
+        spoken = re.sub(r"\s+", " ", self._last_spoken.lower())
+        cands = [sku for sku, p in s.store.products.items()
+                 if sku not in s.order.lines and catalog.mentions(self._last_spoken, sku, s.store)
+                 and not catalog.mentions(retailer_text, sku, s.store)
+                 and p["Product_Name"].lower() in spoken]                     # the product, not just the brand
+        with_pack = [sku for sku in cands if s.store.products[sku]["Pack_Size"].lower() in spoken]
         names = []
-        for sku in s.store.products:
-            if sku not in s.order.lines and catalog.mentions(self._last_spoken, sku, s.store) \
-                    and not catalog.mentions(retailer_text, sku, s.store):
-                p = s.store.products[sku]
-                if p["Product_Name"].split()[-1].lower() in self._last_spoken.lower():   # the product, not just the brand
-                    s.declined.add(sku)
-                    names.append(p["display"])
+        for sku in with_pack or cands:                                       # narrow to the pack that was named
+            s.declined.add(sku)
+            names.append(s.store.products[sku]["display"])
         if names:
             s.log("declined", skus=sorted(s.declined))
         return ", ".join(names) or None
