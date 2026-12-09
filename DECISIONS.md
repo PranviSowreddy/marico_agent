@@ -86,3 +86,5 @@ Skipped: delivery dates (no data), festival greetings / loyalty points (invented
 | 41 | Complaint words "wrong"/"galat" count only about an order, never "wrong number" | A wrong-number call had been logged as a complaint |
 | 42 | Harness injects the scripted lines a scenario is built on (CS05 English switch, CS18 garbled line) | The retailer model sometimes ignored its script |
 | 43 | Final build: full run 21/22 (CS05 miss = retailer never switched language); with the switch injected, 22/22 | Evidence for the deck |
+| 44 | A call outcome must be backed by its record: CALLBACK needs a booked callback, ESCALATED an escalation, DNC a Do-Not-Call record | Final run (CS04): the model ended a call as callback with nothing booked |
+| 45 | Final full run (Haiku agent, gpt-oss-120b retailer): 21/22; after the fix, CS04 and four related scenarios 10/10 on rerun | Evidence for the deck |
