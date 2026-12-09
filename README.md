@@ -11,7 +11,9 @@ promise discounts, or reveal purchase history before confirming who it is talkin
 ## Status
 - **M1 (done):** data layer, SKU search, recommendations, order state machine, tools, mock OMS, call queue.
 - **M2 (done):** LLM providers with fallback (OpenRouter → Groq → Gemini), agent loop, text-mode call.
-- M3: scenario harness. M4: voice web app. M5: polish. M6: deck.
+- **M3 (done):** scenario harness: 22 scenarios, an LLM plays the retailer, final state is checked.
+- **M4 (in progress):** voice web app: Sarvam STT/TTS (Groq Whisper / edge-tts fallback), live panel.
+- M5: latency + extras. M6: deck.
 
 ## Setup (Mac)
 ```bash
@@ -23,6 +25,8 @@ python -m pytest -q               # deterministic tests, no network
 python -m scripts.plan_calls      # today's call queue + data findings
 python -m scripts.cli_call R003   # type a call as the retailer (--provider groq,gemini = free only)
 python -m scripts.spend           # OpenRouter spend so far
+python -m tests.harness           # 22 scenario calls, LLM plays the retailer (~$0.08 OpenRouter)
+uvicorn app.server:app --port 8000   # voice app: open http://localhost:8000 in Chrome
 ```
 
 ## Code map
@@ -36,6 +40,11 @@ python -m scripts.spend           # OpenRouter spend so far
 | `app/tools.py` | Tools the LLM can call + call session; no discount tool by design |
 | `app/agent.py` | System prompt and the LLM ↔ tool loop for one call |
 | `app/providers/llm.py` | LLM providers with fallback; rejects replies that leak tool calls into text |
+| `app/server.py`, `web/index.html` | Voice web app: WebSocket call loop, live panel, call queue |
+| `app/providers/stt.py`, `tts.py` | Speech: Sarvam first, Groq Whisper / edge-tts fallback; unclear audio flagged |
+| `app/language.py` | Detects the language of each retailer turn; checks replies are in it |
+| `app/metrics.py` | Per-call cost meter |
+| `tests/harness.py` | Scenario harness (LLM retailer, final-state checks) |
 | `app/oms.py` | SQLite mock OMS: orders, callbacks, complaints, escalations, DNC, insights |
 | `tests/test_tools.py` | Unit tests mapped to the call scenarios (CS01-CS19) |
 | `scripts/plan_calls.py` | Today's prioritised call list with reasons → `call_queue.csv` |

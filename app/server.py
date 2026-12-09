@@ -1,0 +1,158 @@
+"""Voice web app: one WebSocket per call. Browser audio -> STT -> agent -> TTS -> browser,
+with every state change pushed to the live panel.
+
+  uvicorn app.server:app --port 8000     then open http://localhost:8000
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import time
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+
+from app import config, recommend
+from app.agent import Agent
+from app.data import get_store
+from app.metrics import CallCost
+from app.oms import OMS
+from app.providers import stt, tts
+from app.tools import CallBlocked
+
+app = FastAPI(title="Marico AI telecalling agent")
+WEB = config.ROOT / "web"
+oms = OMS()
+
+
+@app.get("/")
+def index():
+    return FileResponse(WEB / "index.html")
+
+
+@app.get("/api/retailers")
+def retailers():
+    """Today's call queue (DNC and nothing-due shown as skipped), for the picker and queue tab."""
+    return recommend.call_queue(get_store())
+
+
+@app.get("/api/oms/orders")
+def orders():
+    return oms.orders()
+
+
+@app.get("/api/oms/orders/{order_id}")
+def order(order_id: str):
+    found = [o for o in oms.orders() if o["order_id"] == order_id]
+    return found[0] if found else JSONResponse({"error": "not found"}, 404)
+
+
+class Call:
+    """One live call on one WebSocket."""
+
+    def __init__(self, ws: WebSocket, loop: asyncio.AbstractEventLoop):
+        self.ws, self.loop = ws, loop
+        self.agent: Agent | None = None
+        self.cost = CallCost()
+
+    def push(self, msg: dict) -> None:
+        """Thread-safe send (the agent runs in a worker thread)."""
+        asyncio.run_coroutine_threadsafe(self.ws.send_text(json.dumps(msg, ensure_ascii=False, default=str)),
+                                         self.loop)
+
+    def on_agent_event(self, ev: dict) -> None:
+        if ev["kind"] == "tool":
+            self.push({"type": "tool", "name": ev["name"], "arguments": ev["arguments"], "result": ev["result"]})
+            self.push({"type": "order", "order": self.agent.session.order.summary()})
+        elif ev["kind"] == "llm":
+            self.push({"type": "llm", "provider": ev["provider"], "latency_s": ev["latency_s"],
+                       "errors": ev["errors"]})
+
+    # --------------------------------------------------------------- turn handlers (worker thread)
+    def start(self, retailer_id: str, voice: bool) -> None:
+        try:
+            self.agent = Agent(retailer_id, oms)
+        except CallBlocked as e:
+            self.push({"type": "blocked", "message": str(e)})
+            return
+        self.agent.on_event = self.on_agent_event
+        s = self.agent.session
+        self.push({"type": "started", "call_id": s.call_id, "retailer_id": retailer_id,
+                   "card": recommend.context_card(retailer_id, True, s.store)})
+        self.say(self.agent.opening(), voice, {})
+
+    def heard_audio(self, audio: bytes, mime: str, seconds: float, voice: bool) -> None:
+        try:
+            t = stt.transcribe(audio, "speech.wav" if "wav" in mime else "speech.webm", mime, seconds)
+        except stt.STTFailed as e:
+            self.push({"type": "error", "message": f"Speech recognition failed: {e}"})
+            return
+        self.cost.stt_seconds += seconds
+        self.push({"type": "transcript", "text": t.text, "language": t.language, "confidence": t.confidence,
+                   "low_confidence": t.low_confidence, "provider": t.provider, "latency_s": t.latency_s})
+        lang = t.language if not t.low_confidence else None
+        self.respond(t.for_agent(), voice, {"stt_s": t.latency_s}, lang)
+
+    def respond(self, text: str, voice: bool, timing: dict, lang: str | None = None) -> None:
+        if not self.agent or self.agent.ended:
+            return
+        t0 = time.monotonic()
+        reply = self.agent.respond(text, lang=lang)
+        timing["agent_s"] = round(time.monotonic() - t0, 2)
+        self.say(reply, voice, timing)
+
+    def say(self, text: str, voice: bool, timing: dict) -> None:
+        a = self.agent
+        msg = {"type": "agent", "text": text, "language": a.session.language}
+        if voice and text:
+            try:
+                sp = tts.speak(text, a.session.language)
+                self.cost.tts_chars += sp.characters
+                msg.update(audio_b64=base64.b64encode(sp.audio).decode(), mime=sp.mime, tts_provider=sp.provider)
+                timing["tts_s"] = sp.latency_s
+            except tts.TTSFailed as e:
+                msg["tts_error"] = str(e)
+        msg["timing"] = timing
+        self.push(msg)
+        self.push({"type": "order", "order": a.session.order.summary()})
+        self.push_cost()
+        if a.ended:
+            self.push_end()
+
+    def hangup(self) -> None:
+        if self.agent and not self.agent.ended:
+            self.agent.hangup()
+            self.push_end()
+
+    def push_cost(self) -> None:
+        u = self.agent.usage
+        self.cost.prompt_tokens, self.cost.completion_tokens = u["prompt_tokens"], u["completion_tokens"]
+        self.push({"type": "cost", "cost": self.cost.breakdown()})
+
+    def push_end(self) -> None:
+        s = self.agent.session
+        self.push({"type": "ended", "outcome": s.outcome, "orders": oms.orders(s.call_id),
+                   "tasks": oms.tasks(s.call_id), "insights": oms.insights(s.call_id),
+                   "cost": self.cost.breakdown()})
+
+
+@app.websocket("/ws")
+async def ws_call(ws: WebSocket):
+    await ws.accept()
+    call = Call(ws, asyncio.get_running_loop())
+    try:
+        while True:
+            m = json.loads(await ws.receive_text())
+            voice = bool(m.get("voice", True))
+            if m["type"] == "start":
+                await asyncio.to_thread(call.start, m["retailer_id"], voice)
+            elif m["type"] == "audio":
+                await asyncio.to_thread(call.heard_audio, base64.b64decode(m["b64"]), m.get("mime", "audio/wav"),
+                                        float(m.get("seconds", 0)), voice)
+            elif m["type"] == "text":
+                await asyncio.to_thread(call.respond, m["text"], voice, {}, m.get("lang"))
+            elif m["type"] == "hangup":
+                await asyncio.to_thread(call.hangup)
+    except WebSocketDisconnect:
+        call.hangup() if call.agent else None

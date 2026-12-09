@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marico AI telecalling agent</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2433; --muted:#667085; --line:#e4e7ec;
+          --accent:#0b6bcb; --ok:#127a3e; --warn:#b54708; --bad:#b42318; --agent:#eef4ff; --ret:#f2f4f7; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Devanagari",sans-serif;
+         background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; gap:16px; padding:10px 18px; background:var(--card);
+           border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; }
+  header .tabs button { border:0; background:none; padding:6px 10px; cursor:pointer; color:var(--muted); font:inherit; }
+  header .tabs button.on { color:var(--ink); border-bottom:2px solid var(--accent); }
+  .muted { color:var(--muted); }
+  main { display:grid; grid-template-columns: minmax(380px, 1fr) minmax(420px, 1fr); gap:14px; padding:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:0 0 8px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  select, input[type=text] { font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:7px; background:#fff; }
+  select { max-width:100%; }
+  button.b { font:inherit; padding:7px 12px; border-radius:7px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button.b.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.b.danger { color:var(--bad); }
+  button.b:disabled { opacity:.45; cursor:default; }
+  #mic { min-width:150px; }
+  #mic.live { background:var(--bad); border-color:var(--bad); color:#fff; }
+  #status { font-size:12px; }
+  #chat { height:52vh; overflow-y:auto; display:flex; flex-direction:column; gap:8px; padding:6px 2px; }
+  .bub { max-width:86%; padding:8px 11px; border-radius:10px; }
+  .bub.agent { background:var(--agent); align-self:flex-start; }
+  .bub.ret { background:var(--ret); align-self:flex-end; }
+  .bub.low { border:1px dashed var(--warn); }
+  .bub .meta { font-size:11px; color:var(--muted); margin-top:3px; }
+  .sys { align-self:center; font-size:12px; color:var(--muted); }
+  .sys.bad { color:var(--bad); font-weight:600; }
+  table { border-collapse:collapse; width:100%; }
+  th, td { text-align:left; padding:5px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; color:var(--muted); font-weight:600; }
+  td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; }
+  .pill { display:inline-block; padding:1px 7px; border-radius:99px; font-size:11px; background:var(--ret); }
+  .pill.ok { background:#e7f6ec; color:var(--ok); } .pill.warn { background:#fef0e6; color:var(--warn); }
+  .pill.bad { background:#fdecea; color:var(--bad); }
+  #log { max-height:24vh; overflow-y:auto; font:12px/1.4 ui-monospace,Menlo,monospace; }
+  #log div { padding:3px 0; border-bottom:1px dotted var(--line); }
+  #log .err { color:var(--bad); }
+  pre { margin:0; max-height:28vh; overflow:auto; font:12px/1.4 ui-monospace,Menlo,monospace; background:var(--ret);
+        padding:8px; border-radius:7px; white-space:pre-wrap; }
+  .right { display:flex; flex-direction:column; gap:14px; }
+  .kv { display:grid; grid-template-columns: 140px 1fr; gap:2px 10px; }
+  .kv div:nth-child(odd) { color:var(--muted); }
+  #queuePanel { padding:14px; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Marico · AI telecalling agent <span class="muted">(Asha)</span></h1>
+  <div class="tabs"><button class="on" data-tab="call">Call</button><button data-tab="queue">Today's call queue</button></div>
+  <span id="status" class="muted" style="margin-left:auto">not connected</span>
+</header>
+
+<main id="callPanel">
+  <section class="card" style="display:flex;flex-direction:column;gap:10px">
+    <div class="row">
+      <select id="retailer"></select>
+      <button class="b primary" id="startBtn">Start call</button>
+      <button class="b danger" id="hangBtn" disabled>Hang up</button>
+    </div>
+    <div class="row">
+      <label><input type="checkbox" id="voice" checked> Voice (speak replies)</label>
+      <label><input type="checkbox" id="handsfree" checked> Hands-free mic</label>
+      <button class="b" id="mic" disabled>🎤 Click to talk</button>
+      <span id="micState" class="muted"></span>
+    </div>
+    <div id="chat"></div>
+    <form id="textForm" class="row">
+      <input type="text" id="textIn" placeholder="…or type what the retailer says (demo backup)" style="flex:1" disabled>
+      <button class="b" id="sendBtn" disabled>Send</button>
+    </form>
+  </section>
+
+  <section class="right">
+    <div class="card"><h2>Retailer <span class="muted" style="text-transform:none">(operator view)</span></h2>
+      <div id="cardBox" class="muted">Pick a retailer and start a call.</div></div>
+    <div class="card"><h2>Order <span id="orderState" class="pill">-</span></h2>
+      <table><thead><tr><th>Product</th><th class="n">Qty</th><th class="n">Price</th><th class="n">Value</th></tr></thead>
+        <tbody id="orderBody"><tr><td colspan="4" class="muted">empty</td></tr></tbody></table></div>
+    <div class="card"><h2>Tools and events</h2><div id="log"></div></div>
+    <div class="card"><h2>Outcome and order record</h2><div id="outcome" class="muted">call in progress…</div></div>
+    <div class="card"><h2>Cost meter <span class="muted" style="text-transform:none">(est.)</span></h2>
+      <div id="costBox" class="kv muted">-</div></div>
+  </section>
+</main>
+
+<section id="queuePanel" class="hidden">
+  <div class="card">
+    <h2>Today's call queue: who to call, in what order, and why</h2>
+    <table><thead><tr><th>#</th><th>Retailer</th><th>Action</th><th>Window</th><th>Language</th><th class="n">Priority</th><th>Reason</th><th></th></tr></thead>
+      <tbody id="queueBody"></tbody></table>
+  </div>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+let ws, callActive = false, playing = false, queue = [];
+
+// ------------------------------------------------------------------ UI helpers
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function bubble(cls, text, meta) {
+  const d = document.createElement("div"); d.className = "bub " + cls;
+  d.innerHTML = esc(text) + (meta ? `<div class="meta">${meta}</div>` : "");
+  $("chat").appendChild(d); $("chat").scrollTop = 1e9; return d;
+}
+function sys(text, bad) { const d = document.createElement("div"); d.className = "sys" + (bad ? " bad" : ""); d.textContent = text; $("chat").appendChild(d); $("chat").scrollTop = 1e9; }
+function log(html, err) { const d = document.createElement("div"); if (err) d.className = "err"; d.innerHTML = html; $("log").prepend(d); }
+const rupees = n => "₹" + Number(n || 0).toLocaleString("en-IN");
+
+function setCallUI(active) {
+  callActive = active;
+  $("startBtn").disabled = active; $("hangBtn").disabled = !active; $("retailer").disabled = active;
+  $("textIn").disabled = !active; $("sendBtn").disabled = !active; $("mic").disabled = !active;
+  if (!active) { stopListening(); $("micState").textContent = ""; }
+}
+
+// ------------------------------------------------------------------ tabs + queue
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
+  $("callPanel").classList.toggle("hidden", b.dataset.tab !== "call");
+  $("queuePanel").classList.toggle("hidden", b.dataset.tab !== "queue");
+});
+async function loadQueue() {
+  queue = await (await fetch("/api/retailers")).json();
+  $("retailer").innerHTML = queue.map(q => `<option value="${q.retailer_id}">${q.retailer_id} · ${esc(q.name)} · ${q.language || ""} · ${q.action === "SKIP" ? "SKIP (" + esc(q.reason) + ")" : q.action}</option>`).join("");
+  const r3 = queue.find(q => q.retailer_id === "R003"); if (r3) $("retailer").value = "R003";
+  $("queueBody").innerHTML = queue.map((q, i) => {
+    const cls = q.action === "CALL_TODAY" ? "ok" : q.action === "SKIP" ? "bad" : "warn";
+    return `<tr><td>${i + 1}</td><td>${q.retailer_id} ${esc(q.name)}</td><td><span class="pill ${cls}">${q.action}</span></td>
+      <td>${q.window || ""}</td><td>${q.language || ""}</td><td class="n">${q.priority || ""}</td><td>${esc(q.reason)}</td>
+      <td><button class="b" data-call="${q.retailer_id}">Call</button></td></tr>`;
+  }).join("");
+  document.querySelectorAll("[data-call]").forEach(b => b.onclick = () => {
+    $("retailer").value = b.dataset.call; document.querySelector('[data-tab="call"]').click(); startCall();
+  });
+}
+
+// ------------------------------------------------------------------ websocket
+function connect() {
+  return new Promise(res => {
+    if (ws && ws.readyState === 1) return res();
+    ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+    ws.onopen = () => { $("status").textContent = "connected"; res(); };
+    ws.onclose = () => { $("status").textContent = "disconnected"; setCallUI(false); };
+    ws.onmessage = e => handle(JSON.parse(e.data));
+  });
+}
+function send(obj) { ws.send(JSON.stringify({ voice: $("voice").checked, ...obj })); }
+
+function handle(m) {
+  if (m.type === "blocked") { sys("CALL NOT PLACED: " + m.message, true); setCallUI(false); }
+  else if (m.type === "started") { sys(`Call ${m.call_id} started`); renderCard(m.card); }
+  else if (m.type === "transcript") {
+    const meta = `${m.language || "?"} · ${m.provider} ${m.latency_s}s` + (m.confidence != null ? ` · conf ${(+m.confidence).toFixed(2)}` : "") + (m.low_confidence ? " · LOW CONFIDENCE" : "");
+    bubble("ret" + (m.low_confidence ? " low" : ""), m.text || "(nothing heard)", meta);
+  }
+  else if (m.type === "agent") {
+    const t = m.timing || {}; const parts = [m.language];
+    if (t.stt_s != null) parts.push(`stt ${t.stt_s}s`); if (t.agent_s != null) parts.push(`agent ${t.agent_s}s`);
+    if (t.tts_s != null) parts.push(`tts ${t.tts_s}s (${m.tts_provider})`); if (m.tts_error) parts.push("tts failed");
+    bubble("agent", m.text, parts.join(" · "));
+    if (m.audio_b64) play(m.audio_b64, m.mime); else afterAgentTurn();
+  }
+  else if (m.type === "tool") {
+    const r = m.result || {}; const ok = r.ok !== false;
+    log(`<b>${esc(m.name)}</b>(${esc(m.arguments)}) → ${ok ? "ok" : "<b>" + esc(r.error) + "</b>: " + esc(r.message)}`, !ok);
+  }
+  else if (m.type === "llm" && m.errors && m.errors.length) log(`LLM fallback → ${esc(m.provider)}: ${esc(m.errors.join("; ").slice(0, 200))}`, true);
+  else if (m.type === "order") renderOrder(m.order);
+  else if (m.type === "cost") renderCost(m.cost);
+  else if (m.type === "ended") { renderEnd(m); setCallUI(false); }
+  else if (m.type === "error") sys(m.message, true);
+}
+
+// ------------------------------------------------------------------ panel renderers
+function renderCard(c) {
+  const rec = (c.recommended || []).map(r => `<tr><td>${esc(r.name)}</td><td class="n">${r.last_order_units}</td><td class="n">${r.suggest_units}</td><td class="n">${r.distributor_stock_units}</td></tr>`).join("");
+  const oos = (c.due_but_out_of_stock || []).map(r => esc(r.name)).join(", ");
+  $("cardBox").className = "";
+  $("cardBox").innerHTML = `<div class="kv">
+      <div>Retailer</div><div><b>${esc(c.retailer_name)}</b> (${c.retailer_id}), ${esc(c.city)}</div>
+      <div>Language</div><div>${esc(c.preferred_language)}</div>
+      <div>Segment</div><div>${esc(c.segment)} · ${esc(c.outlet_type)} · cycle ${c.purchase_cycle_days} days · typical ${rupees(c.typical_order_value_inr)}</div>
+      <div>Cross-sell</div><div>${c.cross_sell ? esc(c.cross_sell.name) + " ×" + c.cross_sell.suggested_qty : "none"}</div>
+      ${oos ? `<div>Due, out of stock</div><div>${oos}</div>` : ""}</div>
+    <table style="margin-top:8px"><thead><tr><th>Recommended (most overdue)</th><th class="n">Last</th><th class="n">Suggest</th><th class="n">Stock</th></tr></thead><tbody>${rec}</tbody></table>
+    <div class="muted" style="margin-top:6px;font-size:12px">The agent sees this only after the retailer confirms who they are.</div>`;
+}
+function renderOrder(o) {
+  $("orderState").textContent = o.state || "-";
+  $("orderState").className = "pill " + (o.state === "CONFIRMED" ? "ok" : o.state === "READ_BACK" ? "warn" : "");
+  const rows = (o.lines || []).map(l => `<tr><td>${esc(l.product)} ${esc(l.pack_size)}</td><td class="n">${l.quantity_units}</td><td class="n">${rupees(l.unit_price_inr)}</td><td class="n">${rupees(l.line_value_inr)}</td></tr>`).join("");
+  $("orderBody").innerHTML = rows ? rows + `<tr><td colspan="3"><b>Total</b></td><td class="n"><b>${rupees(o.total_value_inr)}</b></td></tr>` : `<tr><td colspan="4" class="muted">empty</td></tr>`;
+}
+function renderCost(c) {
+  $("costBox").className = "kv";
+  $("costBox").innerHTML = `<div>LLM</div><div>${rupees(c.llm_inr.toFixed ? c.llm_inr.toFixed(2) : c.llm_inr)} · ${c.tokens.toLocaleString()} tokens</div>
+    <div>Speech-to-text</div><div>₹${c.stt_inr} · ${c.stt_seconds}s audio</div>
+    <div>Text-to-speech</div><div>₹${c.tts_inr} · ${c.tts_chars} chars</div>
+    <div><b>This call</b></div><div><b>₹${c.total_inr}</b> <span class="muted">vs ~₹${c.human_reference_inr} human call (assumption)</span></div>`;
+}
+function renderEnd(m) {
+  const cls = m.outcome === "ORDER_PLACED" ? "ok" : (m.outcome === "DNC" || m.outcome === "WRONG_PERSON") ? "bad" : "warn";
+  let html = `<div class="row"><span class="pill ${cls}">${m.outcome}</span></div>`;
+  if (m.tasks.length) html += `<div style="margin-top:6px">Tasks: ${m.tasks.map(t => `<span class="pill warn">${esc(t.kind)}</span>`).join(" ")}</div>`;
+  if (m.insights.length) html += `<div style="margin-top:6px">Insights: ${m.insights.map(t => `<span class="pill">${esc(t.kind)}</span>`).join(" ")}</div>`;
+  if (m.orders.length) html += `<div style="margin-top:8px">Structured order record (sent to OMS):</div><pre>${esc(JSON.stringify(m.orders[0], null, 2))}</pre>`;
+  $("outcome").className = ""; $("outcome").innerHTML = html;
+  sys("Call ended: " + m.outcome);
+}
+
+// ------------------------------------------------------------------ call control
+async function startCall() {
+  await connect();
+  $("chat").innerHTML = ""; $("log").innerHTML = ""; $("outcome").innerHTML = "call in progress…"; $("outcome").className = "muted";
+  renderOrder({ lines: [], state: "-" }); $("costBox").innerHTML = "-";
+  setCallUI(true);
+  if ($("voice").checked) await initMic().catch(e => sys("Microphone unavailable: " + e.message + " (use the text box)", true));
+  send({ type: "start", retailer_id: $("retailer").value });
+}
+$("startBtn").onclick = startCall;
+$("hangBtn").onclick = () => { send({ type: "hangup" }); stopListening(); };
+$("textForm").onsubmit = e => {
+  e.preventDefault(); const t = $("textIn").value.trim(); if (!t) return;
+  bubble("ret", t, "typed"); $("textIn").value = ""; stopListening(); send({ type: "text", text: t });
+};
+
+// ------------------------------------------------------------------ playback (no barge-in: mic paused while Asha speaks)
+function play(b64, mime) {
+  playing = true; stopListening(); $("micState").textContent = "Asha is speaking…";
+  const a = new Audio(`data:${mime};base64,${b64}`);
+  a.onended = a.onerror = () => { playing = false; afterAgentTurn(); };
+  a.play().catch(() => { playing = false; afterAgentTurn(); });
+}
+function afterAgentTurn() {
+  if (!callActive) return;
+  if ($("voice").checked && $("handsfree").checked && micReady) startListening();
+  else $("micState").textContent = micReady ? "click the mic to talk" : "";
+}
+
+// ------------------------------------------------------------------ microphone: capture PCM, simple energy VAD, 16 kHz WAV
+let actx, proc, micReady = false, listening = false, pushToTalk = false;
+let frames = [], preroll = [], speaking = false, silentFrames = 0, loudFrames = 0, noise = 0.01, calib = 0;
+const SR_OUT = 16000;
+
+async function initMic() {
+  if (micReady) return;
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  actx = new AudioContext();
+  const src = actx.createMediaStreamSource(stream);
+  proc = actx.createScriptProcessor(2048, 1, 1);
+  src.connect(proc); proc.connect(actx.destination);
+  proc.onaudioprocess = e => onFrame(new Float32Array(e.inputBuffer.getChannelData(0)));
+  micReady = true;
+}
+function rms(f) { let s = 0; for (const x of f) s += x * x; return Math.sqrt(s / f.length); }
+const frameSec = () => 2048 / actx.sampleRate;
+
+function onFrame(f) {
+  if (pushToTalk) { frames.push(f); return; }
+  if (!listening) return;
+  const level = rms(f);
+  if (calib < 8) { noise = Math.max(0.004, (noise * calib + level) / (calib + 1)); calib++; return; }   // ~0.35 s noise floor
+  const thr = Math.max(0.015, noise * 3);
+  if (!speaking) {
+    preroll.push(f); if (preroll.length > 6) preroll.shift();
+    loudFrames = level > thr ? loudFrames + 1 : 0;
+    if (loudFrames >= 2) { speaking = true; frames = [...preroll]; silentFrames = 0; $("micState").textContent = "hearing you…"; }
+    else noise = noise * 0.98 + level * 0.02;
+  } else {
+    frames.push(f);
+    silentFrames = level < thr ? silentFrames + 1 : 0;
+    const secs = frames.length * frameSec();
+    if (silentFrames * frameSec() > 0.9 || secs > 15) finishUtterance();
+  }
+}
+function startListening() {
+  if (!micReady || playing || !callActive) return;
+  listening = true; speaking = false; frames = []; preroll = []; silentFrames = 0; loudFrames = 0; calib = 0;
+  $("micState").textContent = "listening…"; $("mic").classList.remove("live");
+}
+function stopListening() { listening = false; speaking = false; frames = []; }
+function finishUtterance() {
+  listening = false; speaking = false;
+  const f = frames; frames = [];
+  if (f.length * frameSec() < 0.4) { startListening(); return; }   // too short: a click or cough
+  sendAudio(f);
+}
+$("mic").onclick = async () => {
+  if (!micReady) await initMic();
+  if (!pushToTalk) { stopListening(); pushToTalk = true; frames = []; $("mic").classList.add("live"); $("mic").textContent = "■ Click to send"; $("micState").textContent = "recording…"; }
+  else { pushToTalk = false; $("mic").classList.remove("live"); $("mic").textContent = "🎤 Click to talk"; const f = frames; frames = []; if (f.length) sendAudio(f); }
+};
+
+function sendAudio(f) {
+  const pcm = downsample(f, actx.sampleRate, SR_OUT);
+  const wav = encodeWav(pcm, SR_OUT);
+  $("micState").textContent = "thinking…";
+  let bin = ""; const bytes = new Uint8Array(wav);
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  send({ type: "audio", b64: btoa(bin), mime: "audio/wav", seconds: +(pcm.length / SR_OUT).toFixed(2) });
+}
+function downsample(frames, inRate, outRate) {
+  const total = frames.reduce((n, f) => n + f.length, 0); const all = new Float32Array(total);
+  let o = 0; for (const f of frames) { all.set(f, o); o += f.length; }
+  const ratio = inRate / outRate, out = new Float32Array(Math.floor(total / ratio));
+  for (let i = 0; i < out.length; i++) {
+    const a = Math.floor(i * ratio), b = Math.min(total, Math.floor((i + 1) * ratio)); let s = 0;
+    for (let j = a; j < b; j++) s += all[j]; out[i] = s / Math.max(1, b - a);
+  }
+  return out;
+}
+function encodeWav(samples, rate) {
+  const buf = new ArrayBuffer(44 + samples.length * 2), v = new DataView(buf);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, "RIFF"); v.setUint32(4, 36 + samples.length * 2, true); w(8, "WAVE"); w(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data");
+  v.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) { const s = Math.max(-1, Math.min(1, samples[i])); v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
+  return buf;
+}
+
+loadQueue().then(connect);
+</script>
+</body>
+</html>

@@ -58,3 +58,30 @@ HARNESS_RETAILER_PROVIDERS = "gemini_flash,gemini,groq"
 LLM_TIMEOUT_S = 30
 LLM_TEMPERATURE = 0.3
 MAX_TOOL_ROUNDS = 5  # tool-call rounds allowed per retailer turn before forcing a reply
+
+# ----------------------------------------------------------------------------- speech (M4)
+STT_PROVIDERS = ["sarvam", "groq_whisper"]        # tried in order
+TTS_PROVIDERS = ["sarvam", "edge"]
+SARVAM_STT_MODEL = "saarika:v2.5"
+SARVAM_TTS_MODEL = "bulbul:v3"
+SARVAM_TTS_SPEAKER = "priya"                       # female voice for Asha (alternatives: kavya, simran)
+WHISPER_MODEL = "whisper-large-v3-turbo"
+EDGE_VOICES = {"Hindi": "hi-IN-SwaraNeural", "English": "en-IN-NeerjaNeural",
+               "Tamil": "ta-IN-PallaviNeural", "Telugu": "te-IN-ShrutiNeural",
+               "Kannada": "kn-IN-SapnaNeural", "Malayalam": "ml-IN-SobhanaNeural",
+               "Bengali": "bn-IN-TanishaaNeural", "Gujarati": "gu-IN-DhwaniNeural",
+               "Marathi": "mr-IN-AarohiNeural"}
+# Below this, a transcript is flagged "[low-confidence transcript]" and the agent must re-ask.
+STT_MIN_CONFIDENCE = 0.45
+# Brand names primed into Whisper (Sarvam: fuzzy SKU search catches misspellings instead).
+STT_VOCAB = "Marico, Parachute, Saffola, Saffola Gold, Saffola Oats, Livon, Set Wet, Nihar, Asha"
+
+# ----------------------------------------------------------------------------- cost meter (M4)
+# LLM: OpenRouter list price for openai/gpt-oss-120b (checked 8 Dec 2026). Speech rates are
+# ASSUMPTIONS to verify on sarvam.ai/pricing before quoting them; the UI labels cost as "est.".
+USD_INR = 85.0
+LLM_USD_PER_M_INPUT = 0.09
+LLM_USD_PER_M_OUTPUT = 0.36
+STT_INR_PER_MIN = 0.50            # assumption: Sarvam STT ~ Rs 30 / audio hour
+TTS_INR_PER_1K_CHARS = 1.50       # assumption: Sarvam TTS ~ Rs 15 / 10k characters
+HUMAN_TELECALLER_INR_PER_CALL = 25.0   # assumption for comparison: salary+overhead / calls per day
