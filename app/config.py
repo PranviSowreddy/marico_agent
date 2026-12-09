@@ -97,9 +97,10 @@ LLM_PRICES_USD_PER_M = {              # (input, output), OpenRouter list prices 
     "openai/gpt-oss-120b": (0.09, 0.36), "anthropic/claude-haiku-5.5": (0.10, 0.50),
     "openai/gpt-oss-20b": (0.0, 0.0), "gemini-3.5-flash-lite": (0.0, 0.0),   # free tiers
 }
-STT_INR_PER_MIN = 0.50            # assumption: Sarvam STT ~ Rs 30 / audio hour
-TTS_INR_PER_1K_CHARS = 1.50       # assumption: Sarvam TTS ~ Rs 15 / 10k characters
-HUMAN_TELECALLER_INR_PER_CALL = 25.0   # assumption for comparison: salary+overhead / calls per day
+STT_INR_PER_MIN = 0.50            # Sarvam STT Rs 30 per audio hour (verified 7 Dec 2026)
+TTS_INR_PER_1K_CHARS = 3.00       # Sarvam Bulbul v3 Rs 30 per 10K characters (v2 was Rs 15; we run v3)
+# ASSUMPTION: Rs 20k salary x 1.5 overhead = Rs 30k/month / ~1,900 calls a month = about Rs 15 per call.
+HUMAN_TELECALLER_INR_PER_CALL = 15.0
 
 # Languages the agent speaks and understands in this prototype. Anything else heard is treated as
 # unclear audio; retailers whose preferred language is not listed are called in English.

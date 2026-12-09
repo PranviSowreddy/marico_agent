@@ -131,3 +131,41 @@ def visit_list(oms: OMS, store: Store | None = None) -> list[dict]:
                     "priority": uniq[0][0], "reasons": [w for _, w in uniq]})
     out.sort(key=lambda v: (_PRIORITY[v["priority"]], -v["typical_order_inr"]))
     return out
+
+
+def call_cost_inr(call: dict) -> float:
+    """One call's AI cost from its own records: LLM tokens at each model's price + speech."""
+    llm_usd = 0.0
+    for e in call.get("events", []):
+        if e.get("kind") == "llm":
+            pin, pout = config.LLM_PRICES_USD_PER_M.get(e.get("model"), (config.LLM_USD_PER_M_INPUT,
+                                                                          config.LLM_USD_PER_M_OUTPUT))
+            if str(e.get("provider", "")).startswith(("groq", "gemini")):
+                pin = pout = 0.0
+            llm_usd += (e.get("prompt_tokens", 0) * pin + e.get("completion_tokens", 0) * pout) / 1e6
+    stt_s = sum(e.get("seconds", 0) for e in call.get("events", []) if e.get("kind") == "stt_audio")
+    tts_c = sum(e.get("chars", 0) for e in call.get("events", []) if e.get("kind") == "tts_chars")
+    return llm_usd * config.USD_INR + stt_s / 60 * config.STT_INR_PER_MIN + tts_c / 1000 * config.TTS_INR_PER_1K_CHARS
+
+
+def kpis(oms: OMS) -> dict:
+    """KPI strip for the call page. Cost per order = cost per call / conversion; the human side uses the
+    ASSUMED Rs 15 per call at the same conversion, so the comparison is like for like."""
+    orders = oms.orders()
+    calls = [c for c in oms.calls() if c.get("outcome")]
+    durations = [c["duration_s"] for c in calls if c.get("duration_s")]
+    costs = [call_cost_inr(c) for c in calls]
+    n_calls, n_orders = len(calls), len(orders)
+    conversion = n_orders / n_calls if n_calls else 0.0
+    ai_call = sum(costs) / n_calls if n_calls else 0.0
+    human_call = config.HUMAN_TELECALLER_INR_PER_CALL
+    return {
+        "calls": n_calls, "orders": n_orders, "conversion": round(conversion, 3),
+        "order_value_inr": sum(int(o["total_value_inr"]) for o in orders),
+        "avg_call_seconds": round(sum(durations) / len(durations), 1) if durations else None,
+        "ai_cost_per_call_inr": round(ai_call, 2),
+        "ai_cost_per_order_inr": round(ai_call / conversion, 2) if conversion else None,
+        "human_cost_per_call_inr": human_call,
+        "human_cost_per_order_inr": round(human_call / conversion, 2) if conversion else None,
+        "assumption": "Human: Rs 15 per call (assumed), same conversion as the AI calls here.",
+    }

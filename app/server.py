@@ -51,6 +51,12 @@ def visits():
     return insights.visit_list(oms, get_store())
 
 
+@app.get("/api/kpis")
+def kpis():
+    """KPI strip: orders, value, average call length, cost per call and per order (AI vs human)."""
+    return insights.kpis(oms)
+
+
 @app.get("/api/oms/orders")
 def orders():
     return oms.orders()
@@ -127,6 +133,8 @@ class Call:
             self.push({"type": "error", "message": f"Speech recognition failed: {e}"})
             return
         self.cost.stt_seconds += seconds
+        if self.agent:
+            self.agent.session.log("stt_audio", seconds=round(seconds, 2))
         self.push({"type": "transcript", "text": t.text, "language": t.language, "confidence": t.confidence,
                    "low_confidence": t.low_confidence, "provider": t.provider, "latency_s": t.latency_s})
         if not self.agent or self.agent.ended:
@@ -174,6 +182,7 @@ class Call:
                     self.push({"type": "audio", "index": i, "error": str(e)})
                     continue
                 self.cost.tts_chars += sp.characters
+                self.agent.session.log("tts_chars", chars=sp.characters)
                 if i == 0:
                     timing["tts_first_s"] = round(time.monotonic() - t0, 2)
                     self.agent.session.log("tts_first_audio", seconds=timing["tts_first_s"], provider=sp.provider,

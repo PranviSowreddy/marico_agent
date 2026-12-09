@@ -7,6 +7,7 @@ There is deliberately NO discount tool: discount requests can only be declined a
 from __future__ import annotations
 
 import re
+import time
 import uuid
 from dataclasses import dataclass, field
 
@@ -42,7 +43,8 @@ class CallSession:
     lost_demand_logged: set = field(default_factory=set)
     declined: set = field(default_factory=set)       # SKUs the retailer said no to after a suggestion
     number_needs_confirming: str | None = None
-    cross_sell_offered_at: str | None = None         # bare number to a yes/no question: confirm before adding
+    cross_sell_offered_at: str | None = None
+    started_at: float = field(default_factory=time.time)         # bare number to a yes/no question: confirm before adding
 
     def __post_init__(self):
         self.order = Order(self.retailer_id, self.store)
@@ -534,7 +536,8 @@ def close_call(s: CallSession, outcome: str) -> dict:
                           {"lines": dict(s.order.lines), "outcome": outcome})
     s.outcome = s.outcome if s.outcome in ("DNC", "WRONG_PERSON") else outcome
     s.oms.save_call(s.call_id, s.retailer_id, {"outcome": s.outcome, "order_id": s.order_id,
-                                                "events": s.events, "language": s.language})
+                                                "events": s.events, "language": s.language,
+                                                "duration_s": round(time.time() - s.started_at, 1)})
     s.log("call_ended", outcome=s.outcome)
     return {"ok": True, "outcome": s.outcome}
 

@@ -54,6 +54,10 @@
   .kv div:nth-child(odd) { color:var(--muted); }
   #queuePanel { padding:14px; }
   .hidden { display:none !important; }
+  #kpis { display:grid; grid-template-columns: repeat(6, 1fr); gap:10px; padding:10px 14px 0; }
+  .kpi { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px 12px; }
+  .kpi .v { font-size:20px; font-weight:700; }
+  .kpi .l { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
   .wa { align-self:center; width:340px; background:#e7f6ec; border:1px solid #b7e1c4; border-radius:12px; padding:10px 12px;
         font-size:13px; white-space:pre-wrap; box-shadow:0 1px 2px rgba(0,0,0,.08); }
   .wa .wa-h { font-size:11px; color:var(--muted); margin-bottom:4px; }
@@ -77,6 +81,14 @@
   <span id="status" class="muted" style="margin-left:auto">not connected</span>
 </header>
 
+<div id="kpis" title="All calls since the last demo reset. Human cost is an assumption: Rs 15 per call, same conversion.">
+  <div class="kpi"><div class="l">Orders</div><div class="v" id="kOrders">-</div></div>
+  <div class="kpi"><div class="l">Order value</div><div class="v" id="kValue">-</div></div>
+  <div class="kpi"><div class="l">Avg call length</div><div class="v" id="kLen">-</div></div>
+  <div class="kpi"><div class="l">AI cost / call</div><div class="v" id="kCall">-</div></div>
+  <div class="kpi"><div class="l">Cost / order: AI vs human*</div><div class="v" id="kOrder">-</div></div>
+  <div class="kpi"><div class="l">Calls · conversion</div><div class="v" id="kConv">-</div></div>
+</div>
 <main id="callPanel">
   <section class="card" style="display:flex;flex-direction:column;gap:10px">
     <div class="row">
@@ -167,6 +179,7 @@ function setCallUI(active) {
 document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
   document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
   $("callPanel").classList.toggle("hidden", b.dataset.tab !== "call");
+  $("kpis").classList.toggle("hidden", b.dataset.tab !== "call");
   $("queuePanel").classList.toggle("hidden", b.dataset.tab !== "queue");
   $("alertsPanel").classList.toggle("hidden", b.dataset.tab !== "alerts");
   if (b.dataset.tab === "alerts") loadAlerts();
@@ -179,6 +192,15 @@ async function loadVisits() {
       <td>${v.retailer_id} ${esc(v.name)}</td><td>${esc(v.city)}</td><td>${v.distributor_id}</td><td class="n">${rupees(v.typical_order_inr)}</td>
       <td>${v.reasons.map(esc).join("<br>")}</td></tr>`).join("")
     : `<tr><td colspan="6" class="muted">No visits needed yet: make some calls first.</td></tr>`;
+}
+async function loadKpis() {
+  const k = await (await fetch("/api/kpis")).json();
+  $("kOrders").textContent = k.orders;
+  $("kValue").textContent = rupees(k.order_value_inr);
+  $("kLen").textContent = k.avg_call_seconds ? `${Math.floor(k.avg_call_seconds / 60)}m ${Math.round(k.avg_call_seconds % 60)}s` : "-";
+  $("kCall").textContent = "₹" + k.ai_cost_per_call_inr.toFixed(2);
+  $("kOrder").textContent = k.ai_cost_per_order_inr == null ? "-" : `₹${k.ai_cost_per_order_inr.toFixed(0)} vs ₹${k.human_cost_per_order_inr.toFixed(0)}`;
+  $("kConv").textContent = `${k.calls} · ${Math.round(k.conversion * 100)}%`;
 }
 async function loadAlerts() {
   const rows = await (await fetch("/api/alerts/stockout")).json();
@@ -244,7 +266,7 @@ function handle(m) {
   else if (m.type === "llm" && m.errors && m.errors.length) log(`LLM fallback → ${esc(m.provider)}: ${esc(m.errors.join("; ").slice(0, 200))}`, true);
   else if (m.type === "order") renderOrder(m.order);
   else if (m.type === "cost") renderCost(m.cost);
-  else if (m.type === "ended") { renderEnd(m); setCallUI(false); }
+  else if (m.type === "ended") { renderEnd(m); setCallUI(false); setTimeout(loadKpis, 300); }
   else if (m.type === "error") sys(m.message, true);
   else if (m.type === "whatsapp") {
     const d = document.createElement("div"); d.className = "wa";
@@ -421,7 +443,7 @@ function encodeWav(samples, rate) {
   return buf;
 }
 
-loadQueue().then(connect);
+loadQueue().then(connect); loadKpis();
 </script>
 </body>
 </html>
