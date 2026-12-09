@@ -17,10 +17,14 @@ cd marico-agent
 uv venv --python 3.12 .venv && source .venv/bin/activate
 uv pip install -r requirements.txt
 cp .env.example .env          # add OPENROUTER_API_KEY and SARVAM_API_KEY (GROQ/GEMINI optional fallbacks)
-python -m pytest -q           # 184 tests, no network
+python -m pytest -q           # 188 tests, no network
 uvicorn app.server:app --port 8000 --reload   # open http://localhost:8000 in Chrome, allow the mic
 ```
-Tabs: **Call** · **Today's call queue** · **Distributor alerts** (stock-out early warning) · **Visit list** (field follow-ups). After an order, a mock WhatsApp confirmation appears; **Retailer gave a missed call** starts a callback.
+Tabs: **Call** · **Today's call queue** · **Distributor alerts** (stock-out early warning) · **Visit list** (field follow-ups).
+A **KPI strip** on the call page shows orders, order value, average call length, AI cost per call and cost per order
+(AI vs a human telecaller at an assumed ₹15 per call). After an order, a mock WhatsApp confirmation appears;
+**Retailer gave a missed call** starts a callback. The retailer card shows the margin per pack (MRP − billing price),
+which Asha mentions once.
 
 Pick a retailer (R003 Friends Provisions is a good Hindi demo; R001 shows a Do-Not-Call refusal),
 press **Start call** and talk. The right panel shows the retailer card, the live order, every tool
@@ -32,6 +36,8 @@ python -m scripts.plan_calls      # today's call queue with reasons + the data a
 python -m scripts.cli_call R003   # a typed call in the terminal
 python -m tests.harness           # 22 scenario calls; an LLM plays the retailer (~$0.15 OpenRouter)
 python -m scripts.spend           # OpenRouter spend so far
+python -m scripts.reset_demo      # start a demo clean: clears orders, tasks, insights, call logs (keeps a backup)
+HARNESS_RETAILER=openrouter,groq python -m tests.harness   # choose the simulated retailer's model for one run
 LLM_ONLY=openrouter,groq,gemini uvicorn app.server:app --port 8000   # run on gpt-oss instead of Haiku
 ```
 
@@ -84,4 +90,6 @@ Saffola Gold" is ambiguous; 16 product-distributor pairs are out of stock.
 - Browser voice, not a phone line; no barge-in (the mic pauses while Asha speaks).
 - Hindi and English only; other languages are configuration (speech codes, voices, word lists).
 - Stock is a snapshot; nothing is reserved. SQLite resets are fine for a demo.
-- Speech prices in the cost meter are assumptions to verify with Sarvam.
+- The human cost (₹15 per call) is an assumption: ₹20k salary × 1.5 overhead ÷ about 1,900 calls a month.
+- Speech prices: Sarvam list prices verified 7 Dec 2026 (STT ₹30/hour; Bulbul v3 ₹30 per 10K characters).
+- The scenario harness uses an LLM as the retailer; real retailers will behave differently.
