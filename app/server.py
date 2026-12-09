@@ -107,11 +107,12 @@ class Call:
                    "low_confidence": t.low_confidence, "provider": t.provider, "latency_s": t.latency_s})
         if not self.agent or self.agent.ended:
             return
-        if not t.text.strip():                       # silence / noise: instant re-ask, no LLM
+        lang = "Hindi" if t.language == "Marathi" else t.language      # same script; Sarvam mixes them up
+        if not t.text.strip() or t.low_confidence or lang not in config.ALLOWED_LANGUAGES:
+            # silence, mumbling, or a language we don't support: instant "couldn't understand", no LLM
             self.say(self.agent.didnt_hear(), voice, {"stt_s": t.latency_s})
             return
-        lang = t.language if not t.low_confidence else None
-        self.respond(t.for_agent(), voice, {"stt_s": t.latency_s}, lang)
+        self.respond(t.text, voice, {"stt_s": t.latency_s}, lang)
 
     def respond(self, text: str, voice: bool, timing: dict, lang: str | None = None) -> None:
         if not self.agent or self.agent.ended:

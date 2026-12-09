@@ -314,3 +314,16 @@ def test_quantity_answer_to_named_product_counts_as_request(call, retailer_said,
     call.last_agent_text = "Sure ji, how many units of Saffola Gold 5 litre would you like to order?"
     call.last_retailer_text = retailer_said
     assert call_tool(call, "add_item", {"sku_id": "P007", "quantity": 2})["ok"] is allowed
+
+
+@pytest.mark.parametrize("retailer_said,agent_said,qty,allowed", [
+    ("Saffola Gold 1 liter", "आज आपको क्या चाहिए?", 1, False),             # live test 9 Dec: pack size as qty
+    ("Saffola Gold 1 liter, 5 bottle", "आज आपको क्या चाहिए?", 5, True),
+    ("haan", "Saffola Gold 1 litre के 7 भेज दूँ?", 7, True),
+    ("Parachute 500 ml 10 piece", "आज आपको क्या चाहिए?", 500, False),
+])
+def test_pack_size_is_not_a_quantity(call, retailer_said, agent_said, qty, allowed):
+    call.last_retailer_text, call.last_agent_text = retailer_said, agent_said
+    sku = "P001" if "Parachute" in retailer_said else "P006"
+    res = call_tool(call, "add_item", {"sku_id": sku, "quantity": qty})
+    assert (res.get("error") != "quantity_is_pack_size") is allowed

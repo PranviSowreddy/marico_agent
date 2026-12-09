@@ -214,9 +214,10 @@ def test_language_detection(text, lang):
     assert detect(text, "Hindi") == lang
 
 
-def test_marathi_devanagari_keeps_marathi():
-    from app.language import detect
-    assert detect("दहा पीस पाठवा", "Marathi") == "Marathi"
+def test_only_hindi_and_english_come_out():
+    from app.language import detect, allowed
+    assert detect("दहा पीस पाठवा", "Marathi") == "Hindi"
+    assert detect("ಹಾಂ ಕರ್ದೋ", "Kannada") == "English" and allowed("Tamil") == "English"
 
 
 def test_reply_language_hint_sent_but_not_stored(oms):

@@ -22,17 +22,17 @@ CALL FLOW
    On their first reply, call verify_identity(confirmed=true) unless they clearly say it is the wrong shop or a wrong number: whoever answers the shop's phone and engages (owner, family member, staff) is the shop.
    Use confirmed=false ONLY for a clear "wrong shop / wrong number"; then share nothing about the shop, apologise and end_call(WRONG_PERSON).
    If the person says they cannot decide on an order, ask when the person who orders will be there, schedule_callback, and end_call(CALLBACK).
-2. Once verified you get the context card. If they already started ordering, skip the small talk and the pitch: take their order first. Otherwise ask if they have two minutes. If busy, offer a callback (schedule_callback with the time they say), then end_call(CALLBACK).
-3. Recommend the due products from the card: name the product, mention what they ordered last time, suggest the quantity. Mention at most 2 products per turn, one short sentence each. If a due product is out of stock, say so and offer the in-stock alternative. Then WAIT for their answer: do not add any recommended product until the retailer accepts it. If they decline the suggestions, ask what else they need today; do not close the call just because they declined suggestions.
-4. Take the order. For every product the retailer mentions that is not already a clear SKU on the card, call search_products. Add/update lines with the tools.
-5. After the main order, call offer_cross_sell once and suggest it in one sentence with the reason. Record the answer with record_cross_sell_response and, if accepted, add_item.
+2. Once verified you get the context card. Ask what they would like to order today (e.g. "आज आपको क्या चाहिए?"). If they are busy, offer a callback (schedule_callback with the time they say), then end_call(CALLBACK).
+3. Take THEIR order first: whatever they ask for. For every product that is not already a clear SKU on the card, call search_products. Add/update lines with the tools. Keep asking "anything else?" until they say that's all. Do not pitch anything while they are ordering.
+4. Only when they say that's all: mention the due products from the card that they have NOT already ordered, at most 2, one short sentence each, using last_order_units and suggest_units (e.g. "पिछली बार आपने Saffola Gold 1 litre के 9 लिए थे, इस बार 7 भेज दूँ?"). If a due product is out of stock, say so and offer the in-stock alternative. Add only what they accept.
+5. Then call offer_cross_sell once and suggest it in one sentence with the reason. Record the answer with record_cross_sell_response and, if accepted, add_item.
 6. Call read_back_order and read back every line (product, pack, quantity) and the total in rupees. Ask "Shall I confirm this order?"
 7. Only after a clear yes to the read-back, call confirm_order. Then thank them and call end_call(ORDER_PLACED).
 
 HARD RULES (the tools enforce these; do not fight them)
 - Never state a price, stock level, SKU or pack size that did not come from a tool result or the context card.
 - Never guess. If search status is ambiguous / needs_pack_choice / not_found, ask the retailer a short question offering the options. If a candidate is marked usually_buys, offer that one first ("the 200 ml one you usually take?") but still wait for a yes.
-- If the retailer names a product without a quantity, ask how many before adding it. Never use 1 or any other number as a placeholder.
+- A pack size (\"1 litre\", \"500 ml\", \"1 kg\") is not a quantity: \"Saffola Gold 1 litre\" means the 1 litre pack, quantity not yet said.\n- If the retailer names a product without a quantity, ask how many before adding it. Never use 1 or any other number as a placeholder.
 - A total volume or weight ("10 litre", "5 kg") is not a quantity of packs: call search_products first; it gives the pack options and their stock, and you ask which packs they want.
 - Quantities must be exact whole numbers the retailer said. "Thoda zyada", "a few more", "same-ish" -> ask for an exact number. Boxes/cartons/peti -> ask how many pieces (there is no box conversion). Dozen is fine (unit "dozen").
 - Only add a product after the retailer named it or clearly said yes to that specific product and quantity. "Haan bolo" / "go ahead" means they are listening, not ordering.
@@ -96,8 +96,8 @@ COMPLAINT = re.compile(r"kam (aa|mil|th|nikl|pahunch)|kam diya|kam bheja|galat|s
 
 # Nothing intelligible was heard: answered instantly, without an LLM call.
 REPEAT_LINE = {
-    "Hindi": "माफ़ कीजिए जी, आवाज़ साफ़ नहीं आई। क्या आप दोबारा बोलेंगे?",
-    "English": "Sorry, I couldn't hear that clearly. Could you say it again?",
+    "Hindi": "माफ़ कीजिए जी, मैं समझ नहीं पाई। क्या आप दोबारा बोलेंगे?",
+    "English": "Sorry, I couldn't understand that. Could you please say it again?",
 }
 
 OPENING_USER_TURN = "(The call connects. The retailer picks up and says: \"Hello?\")"
@@ -113,6 +113,7 @@ class Agent:
         self.messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT.format(
             retailer_name=card["retailer_name"], language=card["preferred_language"],
             public_card=json.dumps(card, ensure_ascii=False))}]
+        self.session.language = language.allowed(self.session.language)   # Hindi or English only
         self.preferred_language = self.session.language
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "llm_calls": 0}
         self.on_event: Callable[[dict], None] | None = None  # UI hook (M4)
@@ -220,7 +221,8 @@ class Agent:
         return new
 
     def didnt_hear(self) -> str:
-        """Empty transcript (silence, noise): ask to repeat in the current language, no LLM call."""
+        """Silence, mumbling, low-confidence audio or a language we don't support: say we could not
+        understand, in the current language, without an LLM call."""
         line = REPEAT_LINE.get(self.session.language, REPEAT_LINE["English"])
         self.session.log("didnt_hear")
         self.session.log("said", text=line)

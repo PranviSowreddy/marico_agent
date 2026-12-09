@@ -28,7 +28,19 @@ chaar paanch das bees pachas sau le lo lijiye lijie dijie bhejiye bhejdo rakh ra
 hogi tha thi the gaya gayi diya liya wala nikal ruko rukiye haanji""".split())
 
 
+def allowed(lang: str | None) -> str:
+    """Map any language to one the prototype speaks (Hindi or English)."""
+    from app.config import ALLOWED_LANGUAGES
+    if lang in ALLOWED_LANGUAGES:
+        return lang
+    return "Hindi" if lang == "Marathi" else "English"   # Devanagari text reads fine in Hindi
+
+
 def detect(text: str, preferred: str = "Hindi", current: str | None = None) -> str:
+    return allowed(_detect(text, preferred, current))
+
+
+def _detect(text: str, preferred: str = "Hindi", current: str | None = None) -> str:
     """current: language of the conversation so far; kept when the text is too short to tell."""
     t = text or ""
     for pattern, lang, family in _SCRIPTS:

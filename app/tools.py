@@ -192,7 +192,30 @@ def _spoken_read_back_ok(s: CallSession) -> bool:
     return str(summary["total_value_inr"]) in nums
 
 
+_PACK_NUM = re.compile(r"(\d+(?:\.\d+)?)\s*(ml|l|ltr|litre|liter|litres|liters|kg|kilo|g|gm|gram|grams|"
+                       r"लीटर|लिटर|किलो|ग्राम|मिलीलीटर|एमएल)\b", re.I)
+
+
+def _qty_only_pack_size(s: CallSession, quantity) -> bool:
+    """True if this quantity appears in the conversation only as a pack size ("Saffola Gold 1 liter"
+    added as 1 piece). Numbers the agent proposed itself, or said on their own, are fine."""
+    said = s.last_retailer_text
+    if said is None:
+        return False
+    q = str(quantity)
+    pack_nums = {m.group(1) for m in _PACK_NUM.finditer(said)}
+    if q not in pack_nums:
+        return False
+    free = re.findall(r"\d+", _PACK_NUM.sub(" ", said))
+    agent_nums = re.findall(r"\d+", _PACK_NUM.sub(" ", s.last_agent_text or ""))
+    return q not in free and q not in agent_nums
+
+
 def add_item(s: CallSession, sku_id: str, quantity, unit: str = "piece") -> dict:
+    if str(unit).lower() not in ("litre", "litres", "liter", "liters", "l", "ltr") and _qty_only_pack_size(s, quantity):
+        s.log("order_rejected", op="add_item", args=[sku_id, quantity, unit], error="quantity_is_pack_size")
+        return {"ok": False, "error": "quantity_is_pack_size",
+                "message": f"The retailer said {quantity} only as the pack size, not how many packs. Ask how many."}
     if sku_id in s.store.products and not _requested(s, sku_id):
         s.log("order_rejected", op="add_item", args=[sku_id, quantity, unit], error="not_requested")
         return {"ok": False, "error": "not_requested",

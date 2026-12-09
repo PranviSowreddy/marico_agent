@@ -89,3 +89,7 @@ LLM_USD_PER_M_OUTPUT = 0.36
 STT_INR_PER_MIN = 0.50            # assumption: Sarvam STT ~ Rs 30 / audio hour
 TTS_INR_PER_1K_CHARS = 1.50       # assumption: Sarvam TTS ~ Rs 15 / 10k characters
 HUMAN_TELECALLER_INR_PER_CALL = 25.0   # assumption for comparison: salary+overhead / calls per day
+
+# Languages the agent speaks and understands in this prototype. Anything else heard is treated as
+# unclear audio; retailers whose preferred language is not listed are called in English.
+ALLOWED_LANGUAGES = ("Hindi", "English")
