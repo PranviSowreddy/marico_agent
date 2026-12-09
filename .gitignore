@@ -6,3 +6,4 @@ call_queue.csv
 .venv/
 .pytest_cache/
 harness_results/
+oms.backup-*.sqlite3

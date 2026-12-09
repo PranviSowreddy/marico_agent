@@ -53,3 +53,11 @@ def test_kpis_cost_per_order_ai_vs_human(tmp_path):                  # step 1a
     assert k["calls"] == 2 and k["orders"] == 1 and k["conversion"] == 0.5 and k["avg_call_seconds"] == 90
     assert k["ai_cost_per_call_inr"] == round((0.935 + 0.5 + 3.0) / 2, 2)
     assert k["human_cost_per_order_inr"] == 30.0                       # Rs 15 per call / 50% conversion
+
+
+def test_reset_clears_everything(tmp_path):                            # step 2
+    oms = OMS(tmp_path / "o.sqlite3")
+    oms.add_task("C1", "R003", "complaint", {"description": "x"})
+    oms.save_call("C1", "R003", {"outcome": "NO_ORDER", "events": []})
+    assert oms.reset() == {"orders": 0, "tasks": 1, "insights": 0, "calls": 1}
+    assert oms.tasks() == [] and oms.calls() == []

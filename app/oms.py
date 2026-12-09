@@ -80,3 +80,12 @@ class OMS:
         """Every saved call record (outcome, events, language...) with its id and retailer."""
         return [{"call_id": c, "retailer_id": r, "created_at": ts, **json.loads(p)}
                 for c, r, ts, p in self.db.execute("SELECT call_id, retailer_id, created_at, payload FROM calls")]
+
+    def reset(self) -> dict:
+        """Clear orders, tasks, insights and call logs so a demo starts clean. Returns what was removed."""
+        counts = {t: self.db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+                  for t in ("orders", "tasks", "insights", "calls")}
+        for t in counts:
+            self.db.execute(f"DELETE FROM {t}")
+        self.db.commit()
+        return counts
