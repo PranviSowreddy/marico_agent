@@ -90,7 +90,9 @@ class Order:
             self.lost_demand.append({"sku_id": sku_id, "requested_units": units, "available": avail,
                                      "reason": "exceeds_stock"})
             raise OrderError("exceeds_stock", f"Only {avail} units of {p['display']} are available. Tell the "
-                                              f"retailer and ask whether to take {avail} instead.",
+                                              f"retailer and ask whether to take {avail}. If they insist on {units}, "
+                                              f"say: you will send {avail} now and note that they need "
+                                              f"{units - avail} more (already logged as lost demand).",
                              available_units=avail)
 
     def _changed(self) -> None:

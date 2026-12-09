@@ -372,3 +372,72 @@ def test_no_after_suggestion_is_remembered(oms):
     a._last_spoken = "पिछली बार आपने Saffola Oats 1 kg के 7 लिये थे, इस बार भी 7 भेज दूँ?"
     a.respond("Nahi, abhi nahi")
     assert a.session.declined == {"P010"}
+
+
+# ---------------------------------------------------------------- voice test 2 regressions (9 Dec)
+def test_bare_nine_after_yes_no_question_is_clarified_without_llm(oms):
+    a = Agent("R003", oms, chat=scripted())                # any LLM call would raise StopIteration
+    a._last_spoken = "Last time you took 7 Saffola Oats 1 kg, same again?"
+    a.session.language = "English"
+    assert a.respond("9.") == "Sorry, did you say no, or 9 packs?"
+    a._last_spoken = "पिछली बार आपने Saffola Oats 1 kg के 7 लिए थे, इस बार भी 7 भेज दूँ?"
+    a.session.language = "Hindi"
+    assert "9 पैक" in a.respond("नौ")
+
+
+def test_other_bare_number_must_be_confirmed_before_adding(oms):
+    from app.tools import call_tool
+    chat = scripted([call("add_item", sku_id="P010", quantity=12)], "12 packs of Saffola Oats 1 kg?")
+    a = Agent("R003", oms, chat=chat)
+    call_tool(a.session, "verify_identity", {"confirmed": True})
+    a._last_spoken = "Last time you took 7 Saffola Oats 1 kg, same again?"
+    a.session.language = "English"
+    a.respond("12")
+    assert a.session.order.lines == {} and "confirm" in chat.seen[0]["messages"][-1]["content"]
+
+
+def test_never_an_empty_reply_when_tools_loop(oms):
+    # The model keeps sending the same rejected call (voice test 2: 6 x add_item, then silence).
+    looping = [[call("add_item", sku_id="P010", quantity=9)]] * (config.MAX_TOOL_ROUNDS + 1)
+    a = Agent("R003", oms, chat=scripted(*looping))
+    out = a.respond("haan")
+    assert out.strip()
+    reasons = [e.get("reason") for e in a.session.events if e["kind"] == "empty_reply"]
+    assert len(reasons) == 1 and reasons[0] in ("tool_rounds_exhausted", "model returned no speech")
+    runs = [e for e in a.session.events if e["kind"] == "order_rejected"]
+    assert len(runs) <= 2          # the repeated identical call is not executed again
+
+
+def test_never_an_empty_reply_when_speech_is_blank(oms):
+    a = Agent("R003", oms, chat=scripted("   "))
+    assert a.respond("haan ji").strip()
+    assert any(e["kind"] == "empty_reply" for e in a.session.events)
+
+
+def test_tool_calls_on_last_round_are_ignored(oms):
+    def chat(messages, tools=None, **_):
+        return LLMReply("ठीक है जी।", [{"id": "x", "name": "add_item", "arguments": '{"sku_id":"P001","quantity":1}'}],
+                        "f", "f")
+    a = Agent("R003", oms, chat=chat)
+    out = a.respond("haan")
+    assert out and any(e["kind"] == "tool_calls_ignored" for e in a.session.events)
+
+
+def test_read_back_is_spoken_by_code_short_sentences(oms):
+    from app.tools import call_tool
+    chat = scripted([call("read_back_order")],
+                    "Your order: Saffola Oats 500 g, 13 pieces at 152 rupees each, line total 1,976 rupees, and ...")
+    a = Agent("R003", oms, chat=chat)
+    call_tool(a.session, "verify_identity", {"confirmed": True})
+    a.session.last_retailer_text = None
+    call_tool(a.session, "add_item", {"sku_id": "P009", "quantity": 13})
+    call_tool(a.session, "offer_cross_sell", {})
+    a.session.language = "English"
+    out = a.respond("No, that's all, please read it back")
+    assert out == "Your order: Saffola Oats 500 g, 13 pieces. Total 1,976 rupees. Shall I confirm this order?"
+    assert "152" not in out                                   # unit prices stay on screen only
+
+
+def test_short_hindi_phrase_in_english_call_is_rewritten():
+    from app.language import mismatch
+    assert mismatch("और कुछ?", "English") and not mismatch("Anything else?", "English")

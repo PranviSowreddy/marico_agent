@@ -47,6 +47,25 @@ def _key(name: str) -> str:
     return (os.getenv(name) or "").strip().strip('"').strip("'")
 
 
+_INDIC_BLOCKS = [(0x0980, 0x09FF), (0x0A00, 0x0A7F), (0x0A80, 0x0AFF), (0x0B00, 0x0B7F), (0x0B80, 0x0BFF),
+                 (0x0C00, 0x0C7F), (0x0C80, 0x0CFF), (0x0D00, 0x0D7F)]
+
+
+def to_devanagari(text: str) -> str:
+    """Indian scripts share one parallel Unicode layout, so a Gujarati/Kannada/Bengali... letter maps to
+    the Devanagari letter at the same offset: "Yes બોલો" -> "Yes बोलो", "ಹಾಂ ಕರ್ದೋ" -> "हां कर्दो"."""
+    out = []
+    for ch in text:
+        c = ord(ch)
+        for lo, hi in _INDIC_BLOCKS:
+            if lo <= c <= hi:
+                d = 0x0900 + (c - lo)
+                ch = chr(d) if 0x0900 <= d <= 0x097F else ch
+                break
+        out.append(ch)
+    return "".join(out)
+
+
 def _script_language(text: str) -> str | None:
     """Language from the transcript's script (Devanagari -> Hindi, Latin -> English). The STT tag is not
     trusted: in auto mode it labelled Hindi as Kannada/Bengali."""
@@ -65,7 +84,7 @@ def _sarvam(audio: bytes, filename: str, mime: str, call_language: str = "Hindi"
                    data=_sarvam_params(call_language))
     r.raise_for_status()
     d = r.json()
-    text = d.get("transcript", "")
+    text = to_devanagari(d.get("transcript", ""))   # STT still slips into other scripts sometimes
     return text, _script_language(text), d.get("language_probability")
 
 
@@ -91,7 +110,8 @@ def _whisper(audio: bytes, filename: str, mime: str, call_language: str = "Hindi
     lang = name_for(getattr(r, "language", None))
     if lang not in ("Hindi", "English"):   # Whisper guessed another language: treat as unclear
         conf = 0.0
-    return r.text.strip(), _script_language(r.text) or lang, conf
+    text = to_devanagari(r.text.strip())
+    return text, _script_language(text) or lang, conf
 
 
 _PROVIDERS = {"sarvam": _sarvam, "groq_whisper": _whisper}

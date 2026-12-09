@@ -58,10 +58,10 @@ def mismatch(text: str, lang: str) -> bool:
     reply written mostly in Latin letters (brand names alone do not count)."""
     dev = len(re.findall(r"[\u0900-\u097F]", text or ""))
     lat = len(re.findall(r"[A-Za-z]", text or ""))
+    if lang == "English" and dev >= 3:
+        return dev > 0.15 * (dev + lat)            # even "और कुछ?" is wrong in an English call
     if dev + lat < 12:
         return False
-    if lang == "English":
-        return dev > 0.15 * (dev + lat)
     if lang in ("Hindi", "Marathi"):
         return dev < 0.35 * (dev + lat)
     return False

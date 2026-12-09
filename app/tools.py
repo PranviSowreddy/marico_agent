@@ -41,6 +41,7 @@ class CallSession:
     last_agent_text: str | None = None
     lost_demand_logged: set = field(default_factory=set)
     declined: set = field(default_factory=set)       # SKUs the retailer said no to after a suggestion
+    number_needs_confirming: str | None = None         # bare number to a yes/no question: confirm before adding
 
     def __post_init__(self):
         self.order = Order(self.retailer_id, self.store)
@@ -246,6 +247,11 @@ def _qty_only_pack_size(s: CallSession, quantity) -> bool:
 
 
 def add_item(s: CallSession, sku_id: str, quantity, unit: str = "piece") -> dict:
+    if s.number_needs_confirming:
+        s.log("order_rejected", op="add_item", args=[sku_id, quantity, unit], error="confirm_number_first")
+        return {"ok": False, "error": "confirm_number_first",
+                "message": f"The retailer only said \"{s.number_needs_confirming}\" to a yes/no question. Confirm "
+                           f"first, e.g. \"{s.number_needs_confirming} packs of ...?\"; add after their yes."}
     if str(unit).lower() not in ("litre", "litres", "liter", "liters", "l", "ltr") and _qty_only_pack_size(s, quantity):
         s.log("order_rejected", op="add_item", args=[sku_id, quantity, unit], error="quantity_is_pack_size")
         return {"ok": False, "error": "quantity_is_pack_size",
@@ -274,6 +280,29 @@ def update_item(s: CallSession, sku_id: str, quantity, unit: str = "piece") -> d
 
 def remove_item(s: CallSession, sku_id: str) -> dict:
     return _order_op(s, s.order.remove_item, sku_id)
+
+
+def _inr(n: int) -> str:
+    """Indian digit grouping: 123456 -> 1,23,456."""
+    s = str(int(n))
+    if len(s) <= 3:
+        return s
+    head, tail = s[:-3], s[-3:]
+    parts = []
+    while len(head) > 2:
+        parts.insert(0, head[-2:]); head = head[:-2]
+    return ",".join([head] + parts + [tail]) if head else ",".join(parts + [tail])
+
+
+def spoken_read_back(s: CallSession, language: str) -> str:
+    """The read-back as it is spoken: one short sentence per item (product, pack, quantity), then the
+    total. Unit prices and line values stay on screen and in the order record."""
+    summ = s.order.summary()
+    if language == "Hindi":
+        items = " ".join(f"{ln['product']} {ln['pack_size']}, {ln['quantity_units']} पीस।" for ln in summ["lines"])
+        return f"आपका ऑर्डर: {items} कुल {_inr(summ['total_value_inr'])} रुपये। यह ऑर्डर कन्फ़र्म कर दूँ?"
+    items = " ".join(f"{ln['product']} {ln['pack_size']}, {ln['quantity_units']} pieces." for ln in summ["lines"])
+    return f"Your order: {items} Total {_inr(summ['total_value_inr'])} rupees. Shall I confirm this order?"
 
 
 def read_back_order(s: CallSession) -> dict:
@@ -337,7 +366,8 @@ def offer_cross_sell(s: CallSession) -> dict:
         return {"ok": True, "suggestion": None, "message": "No relevant cross-sell. Move to read-back."}
     s.cross_sell = {"sku_id": pick["sku_id"], "accepted": None}
     return {"ok": True, "suggestion": pick,
-            "message": "Suggest this once, briefly, with the reason. If declined, accept gracefully."}
+            "message": "Suggest this once, briefly and neutrally. Do not claim what other shops buy or like (no "
+                       "data supports that). If declined, accept gracefully."}
 
 
 def record_cross_sell_response(s: CallSession, accepted: bool) -> dict:
@@ -365,11 +395,22 @@ def log_complaint(s: CallSession, description: str) -> dict:
 
 
 def escalate_to_human(s: CallSession, reason: str) -> dict:
-    task = s.oms.add_task(s.call_id, s.retailer_id, "escalation", {"reason": reason})
+    """Escalation ticket for the human rep. Always carries any order still waiting for confirmation and
+    the last few lines of the conversation, so nothing the retailer said is lost."""
+    pending = s.order.summary() if s.order.lines and not s.order_id else None
+    said = [e for e in s.events if e["kind"] in ("heard", "said")][-6:]
+    task = s.oms.add_task(s.call_id, s.retailer_id, "escalation",
+                          {"reason": reason, "pending_order": pending, "confirmed_order_id": s.order_id,
+                           "recent_conversation": [f"{'retailer' if e['kind'] == 'heard' else 'agent'}: {e['text']}"
+                                                   for e in said]})
     s.outcome = "ESCALATED" if not s.order_id else s.outcome
     s.log("escalation", reason=reason)
-    return {"ok": True, "task": task,
-            "message": "Tell the retailer a sales representative will call them back. Do not obstruct."}
+    msg = "Tell the retailer a sales representative will call them back. Do not obstruct."
+    if pending:
+        msg = ("An order is waiting for confirmation (it is in the escalation ticket). Before handing over, ask: "
+               "should I confirm today's order first? If yes, read it back and confirm_order; then tell them a sales "
+               "representative will call them back.")
+    return {"ok": True, "task": task, "message": msg}
 
 
 def set_do_not_call(s: CallSession, reason: str = "") -> dict:

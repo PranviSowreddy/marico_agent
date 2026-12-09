@@ -51,3 +51,16 @@ def test_sarvam_fixed_to_call_language_codemix():
     assert _sarvam_params("Hindi") == {"model": "saarika:v2.5", "language_code": "hi-IN", "mode": "codemix"}
     assert _sarvam_params("English")["language_code"] == "en-IN"
     assert _script_language("हाँ कर दो") == "Hindi" and _script_language("Can you talk in English?") == "English"
+
+
+def test_other_indic_scripts_become_devanagari():
+    from app.providers.stt import to_devanagari
+    assert to_devanagari("Yes બોલો") == "Yes बोलो"                  # Gujarati (voice test 2)
+    assert to_devanagari("ಹಾಂ ಕರ್ದೋ") == "हां कर्दो"                 # Kannada (voice test 1)
+
+
+def test_long_sentence_is_split_for_tts():
+    from app.server import split_sentences
+    long = ("Your order is Saffola Oats 500 g 13 pieces at 152 rupees each line total 1976 rupees, Saffola Oats "
+            "1 kg 9 pieces at 280 rupees each line total 2520 rupees, Saffola Gold 1 litre 13 pieces total 2184")
+    assert len(split_sentences(long)) >= 2

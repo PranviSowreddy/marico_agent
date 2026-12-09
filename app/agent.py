@@ -60,6 +60,9 @@ LANGUAGE AND STYLE
 - Write Hindi in Devanagari. Keep brand and product names (Parachute, Saffola Gold, Livon...) and pack sizes (500 ml) in English letters.
 - 1-2 short spoken sentences per turn. No lists, no markdown, no emojis, no SKU codes like P001 in speech.
 - Act through tool calls; never write a tool name or end_call(...) in what you say.
+- After every add or change, acknowledge it in a few words ("Done, 12 packs." / "12 जोड़ दिए।") before moving on.
+- Once the call is in English, stay in English for every line, including "Anything else?" (not "और कुछ?").
+- The read-back is spoken by the code from the real order; after read_back_order just ask for confirmation.
 - Card fields: last_order_units = what they bought last time (the one number you may propose); distributor_stock_units = what is available. Prices as "rupees" (e.g. "total 2,640 rupees").
 
 RETAILER (public info only until identity is verified)
@@ -104,6 +107,40 @@ HUMAN = re.compile(r"\b(human|real person|insaan|insan|aadmi se|kisi (aadmi|insa
 COMPLAINT = re.compile(r"kam (aa|mil|th|nikl|pahunch)|kam diya|kam bheja|galat|short|damage|toot|tuta|tuti|expire|kharab|shikayat|"
                        r"complain|wrong|missing|nahi aaya|nahin aaya|nahi aaye|less than|leak|"
                        r"कम आ|कम मिल|गलत|ग़लत|खराब|ख़राब|टूट|शिकायत", re.I)
+
+# A bare "9" after a yes/no question is often a misheard "no" (नौ): ask, never act.
+CLARIFY_NINE = {
+    "Hindi": "माफ़ कीजिए जी, आपने 'नहीं' कहा या 9 पैक?",
+    "English": "Sorry, did you say no, or 9 packs?",
+}
+# Used whenever a turn would otherwise end without speech (never silent).
+SAFE_LINE = {
+    "Hindi": "माफ़ कीजिए जी, क्या आप एक बार फिर से बता सकते हैं?",
+    "English": "Sorry, could you tell me that once more?",
+}
+_NUM_WORDS = {"nau": "9", "नौ": "9", "nine": "9", "ek": "1", "do": "2", "teen": "3", "char": "4", "paanch": "5",
+              "das": "10", "बारह": "12", "दस": "10", "बीस": "20"}
+
+
+def _bare_number(text: str) -> str | None:
+    """The reply is only a number ("9.", "नौ", "twelve")? Return it as digits."""
+    t = re.sub(r"[^\w\s\u0900-\u097F]", " ", text or "").strip().lower()
+    words = t.split()
+    if len(words) == 1:
+        w = words[0]
+        if w.isdigit():
+            return w
+        return _NUM_WORDS.get(w)
+    if len(words) == 2 and words[0].isdigit() and words[1] in ("piece", "pieces", "pack", "packs", "पीस"):
+        return None   # "9 pieces" is a clear quantity, not a bare number
+    return None
+
+
+def _is_yes_no_question(text: str | None) -> bool:
+    t = (text or "").lower()
+    return "?" in t and bool(re.search(r"भेज दूँ|भेज दूं|कर दूँ|कर दूं|चाहिए\?|ले लेंगे|लेंगे\?|ठीक है\?|chalega|"
+                                       r"shall i|should i|would you|do you want|same again|is that ok|okay\?|ok\?", t))
+
 
 # Nothing intelligible was heard: answered instantly, without an LLM call.
 REPEAT_LINE = {
@@ -152,73 +189,126 @@ class Agent:
 
     def respond(self, retailer_text: str, allow_tools: bool = True, lang: str | None = None) -> str:
         """One retailer utterance in, one spoken agent reply out (tools run in between).
-        lang: language of the utterance (from STT in voice mode); detected from the text if None."""
+        Never returns an empty reply: every path ends in speech, and the reason is logged if it had to."""
+        s = self.session
         self.messages.append({"role": "user", "content": retailer_text})
         if retailer_text != OPENING_USER_TURN:
-            self.session.log("heard", text=retailer_text)
-        self.session.last_retailer_text = retailer_text
-        self.session.last_agent_text = self._last_spoken
+            s.log("heard", text=retailer_text)
+        s.last_retailer_text = retailer_text
+        s.last_agent_text = self._last_spoken
+        s.number_needs_confirming = None
         # lang (from a typed test) wins; otherwise switch only on a clear sentence or explicit request.
-        self.session.language = lang or language.reply_language(retailer_text, self.session.language,
-                                                                 self.preferred_language)
-        # Not stored in history: a per-turn reminder, decided in code, of which language to use.
-        note = language.reply_instruction(self.session.language)
-        if COMPLAINT.search(retailer_text) and not any(e["kind"] == "complaint" for e in self.session.events):
-            note += (" The retailer just reported a problem with a past order: call log_complaint now with a "
-                     "short description, apologise, then continue.")
+        s.language = lang or language.reply_language(retailer_text, s.language, self.preferred_language)
+
+        # A bare number to a yes/no question: "9" is often a misheard "no" (नौ). Never act on it.
+        bare = _bare_number(retailer_text)
+        if bare and allow_tools and _is_yes_no_question(self._last_spoken):
+            if bare == "9":
+                return self._say_fixed(CLARIFY_NINE.get(s.language, CLARIFY_NINE["English"]), "bare_nine")
+            s.number_needs_confirming = bare
+
+        note = self._turn_note(retailer_text, bare)
         hint = {"role": "system", "content": note}
         complaint_said = bool(COMPLAINT.search(retailer_text))
         human_asked = bool(HUMAN.search(retailer_text))
-        if human_asked:
-            hint["content"] += (" The retailer asked for a human: call escalate_to_human now and tell them a sales "
-                                "representative will call them back. Do not keep selling.")
-        declined = self._note_declined(retailer_text)
-        if declined:
-            hint["content"] += (f" The retailer just declined {declined}: do not offer it again, move to the next "
-                                "product.")
-        near = catalog.near_misses(retailer_text, self.session.store)
-        if near:
-            hint["content"] += " " + near
+        rejected: dict[tuple, int] = {}
+        read_back_this_turn = False
+
         for round_no in range(config.MAX_TOOL_ROUNDS + 1):
             allow = allow_tools and round_no < config.MAX_TOOL_ROUNDS and not self.ended
             try:
                 reply = self.chat(self.messages + [hint], tools.TOOL_SCHEMAS if allow else None)
             except llm.AllProvidersFailed as e:
-                # Never crash mid-call: apologise; the retailer can repeat, nothing is lost.
-                self.session.log("llm_failed", error=str(e)[:500])
+                s.log("llm_failed", error=str(e)[:500])
                 self._emit("llm", provider="none", latency_s=0, errors=[str(e)[:300]])
-                # Kept in history: any tool that already ran this turn really happened.
-                line = FALLBACK_LINE.get(self.session.language, FALLBACK_LINE["English"])
-                self.messages.append({"role": "assistant", "content": line})
-                return line
+                return self._say_fixed(FALLBACK_LINE.get(s.language, FALLBACK_LINE["English"]), "llm_failed")
             self._track(reply)
+            if reply.tool_calls and not allow:
+                # Tools were not offered (last round): ignore any tool calls, keep only the speech.
+                s.log("tool_calls_ignored", names=[tc["name"] for tc in reply.tool_calls])
+                reply.tool_calls = []
             self.messages.append(reply.as_message())
             if not reply.tool_calls:
-                if reply.wants_end and self.session.order.lines and not self.session.order_id:
+                if reply.wants_end and s.order.lines and not s.order_id:
                     # Goodbye with unconfirmed items: not allowed. Drop the draft and make it read back.
                     self.messages.pop()
                     self.messages.append({"role": "system", "content": "You tried to end the call, but the order "
                                           "has items that were never confirmed. Read the order back and ask for "
                                           "confirmation instead of saying goodbye."})
-                    self.session.log("auto_end_refused", reason="unconfirmed items")
+                    s.log("auto_end_refused", reason="unconfirmed items")
                     continue
-                text = clean_speech(reply.content)
-                if language.mismatch(text, self.session.language):
-                    text = self._rewrite_in(self.session.language, text)
-                self._ensure_complaint_logged(complaint_said, retailer_text)
-                self._ensure_escalated(human_asked, retailer_text)
-                self.session.log("said", text=text)
-                self._last_spoken = text
-                self._emit("agent_said", text=text)
-                if reply.wants_end:
-                    self.session.log("auto_end", reason="end_call written in speech")
-                    self.hangup()
-                return text
+                return self._finish_turn(reply, read_back_this_turn, complaint_said, human_asked, retailer_text)
             for tc in reply.tool_calls:
-                result = self._run_tool(tc)
+                key = (tc["name"], tc["arguments"])
+                if rejected.get(key, 0) >= 2:
+                    result = {"ok": False, "error": "repeated_call",
+                              "message": "This exact call was already rejected twice. Stop calling tools and ask the "
+                                         "retailer a short question to clarify."}
+                else:
+                    result = self._run_tool(tc)
+                    if result.get("ok") is False:
+                        rejected[key] = rejected.get(key, 0) + 1
+                if result.get("ok") is not False and tc["name"] == "read_back_order" or \
+                        result.get("error") == "needs_read_back" and result.get("read_back"):
+                    read_back_this_turn = True
                 self.messages.append({"role": "tool", "tool_call_id": tc["id"],
                                       "content": json.dumps(result, ensure_ascii=False, default=str)})
-        return ""  # unreachable: the last round has no tools, so the model must speak
+        return self._say_fixed(SAFE_LINE.get(s.language, SAFE_LINE["English"]), "tool_rounds_exhausted")
+
+    def _turn_note(self, retailer_text: str, bare: str | None) -> str:
+        """Per-turn system note, decided in code: reply language + anything code noticed."""
+        s = self.session
+        note = language.reply_instruction(s.language)
+        if COMPLAINT.search(retailer_text) and not any(e["kind"] == "complaint" for e in s.events):
+            note += (" The retailer just reported a problem with a past order: call log_complaint now with a "
+                     "short description, apologise, then continue.")
+        if HUMAN.search(retailer_text):
+            note += (" The retailer asked for a human: call escalate_to_human now. If an order is waiting for "
+                     "confirmation, first ask whether to confirm today's order before handing over.")
+        declined = self._note_declined(retailer_text)
+        if declined:
+            note += f" The retailer just declined {declined}: do not offer it again, move on."
+        if s.number_needs_confirming:
+            note += (f" The retailer answered your yes/no question with only the number {bare}. Do not add or change "
+                     f"anything yet: confirm it, e.g. \"{bare} packs of <the product you asked about>?\".")
+        near = catalog.near_misses(retailer_text, s.store)
+        if near:
+            note += " " + near
+        return note
+
+    def _finish_turn(self, reply, read_back_this_turn: bool, complaint_said: bool, human_asked: bool,
+                     retailer_text: str) -> str:
+        s = self.session
+        text = clean_speech(reply.content)
+        if read_back_this_turn and s.order.state == "READ_BACK":
+            # The read-back is spoken from the real order, in code: one short sentence per item + total.
+            text = tools.spoken_read_back(s, s.language)
+            s.log("read_back_spoken_from_code")
+        if not text:
+            s.log("empty_reply", reason="model returned no speech", raw=(reply.content or "")[:200])
+            text = SAFE_LINE.get(s.language, SAFE_LINE["English"])
+        if language.mismatch(text, s.language):
+            text = self._rewrite_in(s.language, text)
+        self.messages[-1] = {"role": "assistant", "content": text}
+        self._ensure_complaint_logged(complaint_said, retailer_text)
+        self._ensure_escalated(human_asked, retailer_text)
+        s.log("said", text=text)
+        self._last_spoken = text
+        self._emit("agent_said", text=text)
+        if reply.wants_end:
+            s.log("auto_end", reason="end_call written in speech")
+            self.hangup()
+        return text
+
+    def _say_fixed(self, line: str, reason: str) -> str:
+        """A reply decided in code (no LLM): clarifications and safe fallbacks. Always logged."""
+        if reason not in ("bare_nine",):
+            self.session.log("empty_reply", reason=reason)
+        self.session.log("said", text=line, fixed=reason)
+        self.messages.append({"role": "assistant", "content": line})
+        self._last_spoken = line
+        self._emit("agent_said", text=line)
+        return line
 
     def _ensure_complaint_logged(self, said: bool, retailer_text: str) -> None:
         """If the retailer reported a problem and the model did not log it, code logs it (CS06)."""

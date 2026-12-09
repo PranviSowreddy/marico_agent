@@ -391,3 +391,16 @@ def test_retailers_number_wins_over_silent_cap(call):                   # replay
     assert call_tool(call, "add_item", {"sku_id": "P009", "quantity": 13})["error"] == "quantity_mismatch"
     res = call_tool(call, "add_item", {"sku_id": "P009", "quantity": 15})
     assert res["error"] == "exceeds_stock" and res["available_units"] == 13
+
+
+def test_escalation_ticket_keeps_pending_order(call, oms):              # voice test 2
+    call_tool(call, "add_item", {"sku_id": "P001", "quantity": 10})
+    res = call_tool(call, "escalate_to_human", {"reason": "wants a person"})
+    ticket = oms.tasks(call.call_id)[0]
+    assert ticket["pending_order"]["lines"][0]["quantity_units"] == 10
+    assert "confirm today's order first" in res["message"]
+
+
+def test_short_stock_message_offers_send_now_note_rest(call):
+    res = call_tool(call, "add_item", {"sku_id": "P006", "quantity": 20})
+    assert res["error"] == "exceeds_stock" and "send 13 now" in res["message"] and "7 more" in res["message"]

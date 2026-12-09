@@ -52,7 +52,16 @@ def order(order_id: str):
 
 def split_sentences(text: str, min_len: int = 25) -> list[str]:
     """Split on sentence ends (। . ? !), merging very short pieces so each TTS call is worthwhile."""
-    raw = [s.strip() for s in re.split(r"(?<=[।.?!])\s+", text) if s.strip()]
+    raw = []
+    for piece in re.split(r"(?<=[।.?!])\s+", text):
+        piece = piece.strip()
+        while len(piece) > 140:                     # one long sentence: split at ; or , near the middle
+            cut = max(piece.rfind(";", 0, 140), piece.rfind(",", 0, 140))
+            if cut < 40:
+                break
+            raw.append(piece[:cut + 1].strip()); piece = piece[cut + 1:].strip()
+        if piece:
+            raw.append(piece)
     out: list[str] = []
     for s in raw:
         if out and (len(out[-1]) < min_len or len(s) < 8):
