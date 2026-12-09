@@ -326,3 +326,8 @@ def test_ambiguous_first_answer_does_not_lock_owner_out(oms):
     a.opening()
     a.respond("Saffola Gold 5 liter")
     assert a.session.outcome is None and not a.session.identity_checked
+
+
+def test_english_with_the_is_english():
+    from app.language import detect
+    assert detect("No, sir. Just the 20 bottles. No, sir. Just the 20 Parachute 500 ml.", "Hindi", "English") == "English"

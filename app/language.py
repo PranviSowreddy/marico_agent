@@ -25,7 +25,7 @@ karna kijiye dijiye aap aapka aapke kya bhai bhaiya theek thik wala wali waala k
 yeh ye woh wo toh hoon hu bol bolo boliye raha rahi rahe kal subah shaam baje dukan dukaan maal paisa paise
 lena lelo dena achha accha acha matlab samjha samjhe pehle pichli pichhle zyada jyada thoda kam ek teen
 chaar paanch das bees pachas sau le lo lijiye lijie dijie bhejiye bhejdo rakh rakho rakhiye chahie hoga
-hogi tha thi the gaya gayi diya liya wala nikal ruko rukiye haanji""".split())
+hogi tha thi gaya gayi diya liya wala nikal ruko rukiye haanji""".split())
 
 
 def allowed(lang: str | None) -> str:

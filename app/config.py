@@ -57,7 +57,7 @@ LLM_PROVIDERS = [
 ]
 # The simulated retailer in the scenario harness (M3): free providers only. Gemini's free tier ran out
 # on 9 Dec (Flash: 20 requests/day; Flash Lite: 500/day), so Groq gpt-oss-20b goes first, one call at a time.
-HARNESS_RETAILER_PROVIDERS = "groq_small,gemini"
+HARNESS_RETAILER_PROVIDERS = "groq,groq_small,gemini"   # 120b follows scripts; 20b hung up mid-call
 
 LLM_TIMEOUT_S = 30
 LLM_TEMPERATURE = 0.3
