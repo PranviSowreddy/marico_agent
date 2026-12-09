@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import os
 import re
 import tempfile
 import time
@@ -29,7 +30,8 @@ from app.oms import OMS
 from app.providers import llm
 
 SCENARIOS = Path(__file__).with_name("scenarios.yaml")
-RETAILER_PROVIDERS = config.HARNESS_RETAILER_PROVIDERS
+# HARNESS_RETAILER=openrouter,groq picks the simulated retailer's model for one run (default: config).
+RETAILER_PROVIDERS = os.getenv("HARNESS_RETAILER") or config.HARNESS_RETAILER_PROVIDERS
 HANGUP = "[HANGUP]"
 GOODBYE = re.compile(r"शुभ|अलविदा|धन्यवाद|good ?bye|bye|have a (good|nice|great) day|thank you", re.I)
 
