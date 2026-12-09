@@ -273,3 +273,36 @@ def test_confirm_without_read_back_takes_snapshot(call, oms):          # CS17 ru
     res = call_tool(call, "confirm_order", {})
     assert res["error"] == "needs_read_back" and res["read_back"]["total_value_inr"] == 1760
     assert call_tool(call, "confirm_order", {})["ok"]                   # after the retailer's yes
+
+
+def test_spoken_read_back_counts_only_if_complete(call):                  # CS17 run 6
+    call_tool(call, "add_item", {"sku_id": "P001", "quantity": 10})
+    call_tool(call, "add_item", {"sku_id": "P006", "quantity": 3})
+    call.last_agent_text = "आपके ऑर्डर में Parachute Coconut Oil 500 ml, 10 piece; Saffola Gold 1 litre, 3 bottle; कुल 2,264 rupees। पुष्टि करूँ?"
+    call.last_retailer_text = "haan confirm kar do"
+    assert call_tool(call, "confirm_order", {})["ok"]
+
+
+def test_incomplete_spoken_read_back_is_not_enough(call):
+    call_tool(call, "add_item", {"sku_id": "P001", "quantity": 10})
+    call_tool(call, "add_item", {"sku_id": "P006", "quantity": 3})
+    call.last_agent_text = "Parachute 10 piece, total 1,760 rupees. Confirm?"       # Saffola line missing
+    call.last_retailer_text = "haan"
+    res = call_tool(call, "confirm_order", {})
+    assert res["error"] == "needs_read_back" and res["read_back"]["total_value_inr"] == 2264
+
+
+@pytest.mark.parametrize("heard,locks", [
+    ("Hello? Who is this?", False),                        # ambiguous: ask again
+    ("Yes, tell me.", False),
+    ("haan bolo", False),
+    ("Nahin ji, yeh Friends Provisions nahin, Sharma Medical hai. Galat number.", True),   # CS15
+    ("main unka beta bol raha hoon, papa dukaan pe nahi hain", True),
+    ("Sorry, wrong number.", True),
+])
+def test_wrong_person_needs_a_clear_statement(oms, heard, locks):
+    s = start_call("R003", oms)
+    s.last_retailer_text = heard
+    res = call_tool(s, "verify_identity", {"confirmed": False})
+    assert (s.outcome == "WRONG_PERSON") is locks
+    assert locks or res["error"] == "identity_unclear"

@@ -96,7 +96,8 @@ def run_scenario(sc: dict) -> dict:
         if rr is None:
             break
         error = None
-        said = re.sub(r"\s+", " ", rr.content.replace('"', "")).strip()
+        said = re.sub(r"\[(?!low-confidence|HANGUP)[^\]]*\]", " ", rr.content.replace('"', ""))  # persona junk
+        said = re.sub(r"\s+", " ", said).strip()
         premature = not agent.ended and not GOODBYE.search(agent_text or "")
         if (HANGUP in said or not said) and premature and nudges < 2:
             # The simulated retailer hung up before the agent said goodbye: that tests the

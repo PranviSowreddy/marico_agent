@@ -24,7 +24,8 @@ HINGLISH = set("""hai hain nahi nahin nhi haan haa ji mujhe humko hume chahiye c
 karna kijiye dijiye aap aapka aapke kya bhai bhaiya theek thik wala wali waala kitna kitne abhi bas aur mein
 yeh ye woh wo toh hoon hu bol bolo boliye raha rahi rahe kal subah shaam baje dukan dukaan maal paisa paise
 lena lelo dena achha accha acha matlab samjha samjhe pehle pichli pichhle zyada jyada thoda kam ek teen
-chaar paanch das bees pachas sau""".split())
+chaar paanch das bees pachas sau le lo lijiye lijie dijie bhejiye bhejdo rakh rakho rakhiye chahie hoga
+hogi tha thi the gaya gayi diya liya wala nikal ruko rukiye haanji""".split())
 
 
 def detect(text: str, preferred: str = "Hindi", current: str | None = None) -> str:

@@ -88,7 +88,7 @@ GREETINGS = {
 }
 
 # Words that signal a complaint about a past order (code notices; the LLM logs it).
-COMPLAINT = re.compile(r"kam aa|kam mil|kam tha|kam the|galat|short|damage|toot|tuta|tuti|expire|kharab|shikayat|"
+COMPLAINT = re.compile(r"kam (aa|mil|th|nikl|pahunch)|kam diya|kam bheja|galat|short|damage|toot|tuta|tuti|expire|kharab|shikayat|"
                        r"complain|wrong|missing|nahi aaya|nahin aaya|nahi aaye|less than|leak|"
                        r"कम आ|कम मिल|गलत|ग़लत|खराब|ख़राब|टूट|शिकायत", re.I)
 
@@ -123,8 +123,9 @@ class Agent:
         template = GREETINGS.get(self.session.language)
         if template is None:
             # No tools on the greeting: "Hello?" is not an answer to "who am I speaking with".
-            return self.respond(OPENING_USER_TURN, allow_tools=False)
+            return self.respond(OPENING_USER_TURN, allow_tools=False, lang=self.session.language)
         text = self._last_spoken = template.format(name=r["Retailer_Name"])
+        self.session.log("said", text=text)
         self.messages += [{"role": "user", "content": OPENING_USER_TURN}, {"role": "assistant", "content": text}]
         self._emit("agent_said", text=text)
         return text
@@ -133,6 +134,8 @@ class Agent:
         """One retailer utterance in, one spoken agent reply out (tools run in between).
         lang: language of the utterance (from STT in voice mode); detected from the text if None."""
         self.messages.append({"role": "user", "content": retailer_text})
+        if retailer_text != OPENING_USER_TURN:
+            self.session.log("heard", text=retailer_text)
         self.session.last_retailer_text = retailer_text
         self.session.last_agent_text = self._last_spoken
         self.session.language = lang or language.detect(retailer_text, self.preferred_language, self.session.language)
@@ -142,6 +145,7 @@ class Agent:
             note += (" The retailer just reported a problem with a past order: call log_complaint now with a "
                      "short description, apologise, then continue.")
         hint = {"role": "system", "content": note}
+        complaint_said = bool(COMPLAINT.search(retailer_text))
         for round_no in range(config.MAX_TOOL_ROUNDS + 1):
             allow = allow_tools and round_no < config.MAX_TOOL_ROUNDS and not self.ended
             try:
@@ -168,6 +172,8 @@ class Agent:
                 text = clean_speech(reply.content)
                 if language.mismatch(text, self.session.language):
                     text = self._rewrite_in(self.session.language, text)
+                self._ensure_complaint_logged(complaint_said, retailer_text)
+                self.session.log("said", text=text)
                 self._last_spoken = text
                 self._emit("agent_said", text=text)
                 if reply.wants_end:
@@ -179,6 +185,12 @@ class Agent:
                 self.messages.append({"role": "tool", "tool_call_id": tc["id"],
                                       "content": json.dumps(result, ensure_ascii=False, default=str)})
         return ""  # unreachable: the last round has no tools, so the model must speak
+
+    def _ensure_complaint_logged(self, said: bool, retailer_text: str) -> None:
+        """If the retailer reported a problem and the model did not log it, code logs it (CS06)."""
+        if said and not any(e["kind"] == "complaint" for e in self.session.events):
+            tools.log_complaint(self.session, f"(auto-logged from retailer's words) {retailer_text}")
+            self.session.log("complaint_auto_logged")
 
     def _rewrite_in(self, lang: str, text: str) -> str:
         """One extra call when the reply came out in the wrong language; keeps the draft if that fails."""

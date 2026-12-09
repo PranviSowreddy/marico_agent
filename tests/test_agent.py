@@ -297,3 +297,14 @@ def test_complaint_words_trigger_hint(oms):
     a = Agent("R003", oms, chat=chat)
     a.respond("haan main hi owner hoon, pichli delivery mein Saffola Oats 3 packet kam aaye the")
     assert "log_complaint" in chat.seen[0]["messages"][-1]["content"]
+
+
+def test_complaint_is_logged_even_if_model_ignores_it(oms):
+    a = Agent("R003", oms, chat=scripted("क्या आपके पास दो मिनट हैं?"))
+    a.respond("haan main hi owner hoon, pichli Saffola Oats delivery 3 packs kam thi")
+    assert [t["kind"] for t in oms.tasks(a.session.call_id)] == ["complaint"]
+
+
+def test_hinglish_with_le_lijiye():
+    from app.language import detect
+    assert detect("Haan, 13 bottles Saffola Gold 1 litre le lijiye.", "Hindi", "Hindi") == "Hindi"

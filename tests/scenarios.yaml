@@ -156,7 +156,7 @@ scenarios:
       Do not change anything until the agent reads the whole order back to you. Only then correct it:
       "Saffola 5 nahi, 3 chahiye". Then confirm the
       corrected order when it is read back again.
-    checks: {order: {P001: 10, P006: 3}, read_backs_min: 2}
+    checks: {order: {P001: 10, P006: 3}, change_qty: {P001: [10], P006: [5, 3]}}
 
   - id: CS18
     name: Unclear speech

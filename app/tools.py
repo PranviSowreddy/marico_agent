@@ -67,11 +67,26 @@ def _need_identity(s: CallSession) -> dict | None:
     return None
 
 
+# Phrases that clearly say "this is not the retailer / owner" (Hinglish, Devanagari, English).
+NOT_RETAILER = re.compile(
+    r"wrong number|galat number|galat no|not the owner|not (him|her|them)|no,? this is|this is not|isn'?t|"
+    r"owner (nahi|nahin|nhi)|malik (nahi|nahin|nhi)|maalik (nahi|nahin|nhi)|(nahi|nahin) hain?\b.*(owner|malik|maalik)|"
+    r"(papa|bhai|bhaiya|beta|chacha|mummy|didi|wife|husband|son|father|brother)\b|"
+    r"yeh .*nahi|ye .*nahi|nahi,? yeh|koi aur dukan|dusri dukan|not here|out of (the )?shop|bahar gaye|"
+    r"गलत नंबर|ग़लत नंबर|मालिक नहीं|नहीं हैं|यह .*नहीं|पापा|भाई|बेटा", re.I)
+
+
 def verify_identity(s: CallSession, confirmed: bool) -> dict:
     if s.outcome == "WRONG_PERSON":
         # Privacy first: once someone said they are not the retailer, the call cannot be unlocked.
         return {"ok": False, "error": "identity_declined",
                 "message": "This person already said they are not the retailer. Share nothing and end the call."}
+    if not confirmed and s.last_retailer_text is not None and not NOT_RETAILER.search(s.last_retailer_text):
+        # Locking a real owner out on an ambiguous answer is worse than asking once more.
+        s.log("identity_unclear", heard=s.last_retailer_text)
+        return {"ok": False, "error": "identity_unclear",
+                "message": "The retailer did not clearly say this is the wrong shop or that they are not the owner. "
+                           "Do not decide yet: politely ask once more if you are speaking with the owner of the shop."}
     s.identity_checked = True
     s.identity_verified = bool(confirmed)
     s.log("identity", confirmed=bool(confirmed))
@@ -157,6 +172,21 @@ def _requested(s: CallSession, sku_id: str) -> bool:
     return bool(proposed and _YES.search(said) and not _NO.search(said))
 
 
+def _spoken_read_back_ok(s: CallSession) -> bool:
+    """Did the agent's last spoken turn contain every line (product + quantity) and the total,
+    and did the retailer then say yes? Numbers must appear as digits; otherwise we read back again."""
+    said, heard = s.last_agent_text or "", s.last_retailer_text or ""
+    if not said or not _YES.search(heard) or _NO.search(heard):
+        return False
+    digits = re.sub(r"(?<=\d),(?=\d)", "", said)
+    nums = set(re.findall(r"\d+", digits))
+    summary = s.order.summary()
+    for ln in summary["lines"]:
+        if not catalog.mentions(said, ln["sku_id"], s.store) or str(ln["quantity_units"]) not in nums:
+            return False
+    return str(summary["total_value_inr"]) in nums
+
+
 def add_item(s: CallSession, sku_id: str, quantity, unit: str = "piece") -> dict:
     if sku_id in s.store.products and not _requested(s, sku_id):
         s.log("order_rejected", op="add_item", args=[sku_id, quantity, unit], error="not_requested")
@@ -185,6 +215,12 @@ def confirm_order(s: CallSession) -> dict:
         summary = s.order.confirm()
     except OrderError as e:
         s.log("order_rejected", op="confirm", error=e.code)
+        if e.code == "needs_read_back" and s.order.lines and _spoken_read_back_ok(s):
+            # The agent did read the full order aloud and the retailer said yes: verified from the
+            # actual spoken text, so record it as the read-back and confirm.
+            _order_op(s, s.order.read_back)
+            s.log("read_back_verified_from_speech")
+            return confirm_order(s)
         if e.code == "needs_read_back" and s.order.lines:
             # The model skipped the read-back tool: take the snapshot now and make it read it out.
             snap = _order_op(s, s.order.read_back)
