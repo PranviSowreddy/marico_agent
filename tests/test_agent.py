@@ -402,10 +402,9 @@ def test_never_an_empty_reply_when_tools_loop(oms):
     a = Agent("R003", oms, chat=scripted(*looping))
     out = a.respond("haan")
     assert out.strip()
-    reasons = [e.get("reason") for e in a.session.events if e["kind"] == "empty_reply"]
-    assert len(reasons) == 1 and reasons[0] in ("tool_rounds_exhausted", "model returned no speech")
-    runs = [e for e in a.session.events if e["kind"] == "order_rejected"]
-    assert len(runs) <= 2          # the repeated identical call is not executed again
+    assert out == "Saffola Oats 1 kg के कितने पैक चाहिए?"            # code-made clarification, not silence
+    assert [e.get("reason") for e in a.session.events if e["kind"] == "empty_reply"] == ["repeated_refusal"]
+    assert len([e for e in a.session.events if e["kind"] == "order_rejected"]) == 2   # stopped after 2
 
 
 def test_never_an_empty_reply_when_speech_is_blank(oms):
@@ -415,9 +414,12 @@ def test_never_an_empty_reply_when_speech_is_blank(oms):
 
 
 def test_tool_calls_on_last_round_are_ignored(oms):
-    def chat(messages, tools=None, **_):
-        return LLMReply("ठीक है जी।", [{"id": "x", "name": "add_item", "arguments": '{"sku_id":"P001","quantity":1}'}],
-                        "f", "f")
+    n = iter(range(100))
+
+    def chat(messages, tools=None, **_):          # a different (refused) call every round
+        q = next(n) + 1
+        return LLMReply("ठीक है जी।", [{"id": f"x{q}", "name": "add_item",
+                                         "arguments": f'{{"sku_id":"P001","quantity":{q}}}'}], "f", "f")
     a = Agent("R003", oms, chat=chat)
     out = a.respond("haan")
     assert out and any(e["kind"] == "tool_calls_ignored" for e in a.session.events)
@@ -441,3 +443,16 @@ def test_read_back_is_spoken_by_code_short_sentences(oms):
 def test_short_hindi_phrase_in_english_call_is_rewritten():
     from app.language import mismatch
     assert mismatch("और कुछ?", "English") and not mismatch("Anything else?", "English")
+
+
+
+def test_insisting_on_more_than_stock_is_not_a_decline(oms):          # voice test 2 tool log
+    a = Agent("R003", oms, chat=scripted("Only 43 are available. Shall I send 43?"))
+    a._last_spoken = "Last time you took 7 Saffola Oats 1 kg. We have 43 in stock. Shall I send 43?"
+    a.session.language = "English"
+    a.respond("No, I want 50")
+    assert "P010" not in a.session.declined
+    a2 = Agent("R003", oms, chat=scripted("ठीक है जी।"))
+    a2._last_spoken = "पिछली बार आपने Saffola Oats 1 kg के 7 लिए थे, इस बार भी 7 भेज दूँ?"
+    a2.respond("Nahi, abhi nahi")
+    assert "P010" in a2.session.declined                              # a real no still counts

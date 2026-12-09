@@ -240,14 +240,14 @@ class Agent:
                 return self._finish_turn(reply, read_back_this_turn, complaint_said, human_asked, retailer_text)
             for tc in reply.tool_calls:
                 key = (tc["name"], tc["arguments"])
-                if rejected.get(key, 0) >= 2:
-                    result = {"ok": False, "error": "repeated_call",
-                              "message": "This exact call was already rejected twice. Stop calling tools and ask the "
-                                         "retailer a short question to clarify."}
-                else:
-                    result = self._run_tool(tc)
-                    if result.get("ok") is False:
-                        rejected[key] = rejected.get(key, 0) + 1
+                result = self._run_tool(tc)
+                if result.get("ok") is False:
+                    rejected[key] = rejected.get(key, 0) + 1
+                    if rejected[key] >= 2:
+                        # Same call refused twice: stop the loop, ask the retailer (decided in code).
+                        self.messages.append({"role": "tool", "tool_call_id": tc["id"],
+                                              "content": json.dumps(result, ensure_ascii=False, default=str)})
+                        return self._say_fixed(self._clarify_after_refusals(tc), "repeated_refusal")
                 if result.get("ok") is not False and tc["name"] == "read_back_order" or \
                         result.get("error") == "needs_read_back" and result.get("read_back"):
                     read_back_this_turn = True
@@ -300,6 +300,18 @@ class Agent:
             self.hangup()
         return text
 
+    def _clarify_after_refusals(self, tc: dict) -> str:
+        """Clarifying question when the same tool call was refused twice in a turn."""
+        s = self.session
+        try:
+            sku = json.loads(tc["arguments"] or "{}").get("sku_id")
+        except (json.JSONDecodeError, AttributeError):
+            sku = None
+        name = s.store.products[sku]["display"] if sku in s.store.products else None
+        if tc["name"] in ("add_item", "update_item") and name:
+            return f"{name} के कितने पैक चाहिए?" if s.language == "Hindi" else f"How many packs of {name} would you like?"
+        return SAFE_LINE.get(s.language, SAFE_LINE["English"])
+
     def _say_fixed(self, line: str, reason: str) -> str:
         """A reply decided in code (no LLM): clarifications and safe fallbacks. Always logged."""
         if reason not in ("bare_nine",):
@@ -322,6 +334,9 @@ class Agent:
         s = self.session
         if not self._last_spoken or not tools._NO.search(retailer_text):
             return None
+        if re.search(r"\d", retailer_text) or tools._SAID_QTY.search(retailer_text) or \
+                re.search(r"\b(zyada|jyada|more|aur chahiye|aur bhejo)\b|ज़्यादा|ज्यादा", retailer_text, re.I):
+            return None   # "no, 50" / "nahi, zyada chahiye" is insisting on a quantity, not declining
         spoken = re.sub(r"\s+", " ", self._last_spoken.lower())
         cands = [sku for sku, p in s.store.products.items()
                  if sku not in s.order.lines and catalog.mentions(self._last_spoken, sku, s.store)
