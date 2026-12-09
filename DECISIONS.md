@@ -68,3 +68,10 @@ All numbers computed in code, never by the LLM.
 
 Already planned: cost-per-order meter, call-queue page, post-call outputs (WhatsApp-style confirmation, summary, escalation ticket).
 Skipped: delivery dates (no data), festival greetings / loyalty points (invented), barge-in (risky).
+
+## Model choice and final evidence (9 Dec)
+| # | Decision | Why |
+|---|---|---|
+| 34 | Claude Haiku 5.5 (OpenRouter) is the default; gpt-oss-120b is the first fallback | A/B on the same 22 scenarios and the same simulated retailer: Haiku 14/22, gpt-oss 9/22; Haiku needed 21% fewer LLM calls (136 vs 172), so turn time is similar despite 1.36 s vs 0.91 s per call |
+| 35 | The harness retailer is Haiku | gpt-oss-20b glued replies together and hung up mid-call, which measured the retailer, not Asha |
+| 36 | Final run: 20/22 | Both misses were the simulated retailer leaving its script (CS09 asked not to be called again; CS18 never sent the garbled line); Asha's actions were correct |
