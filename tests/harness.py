@@ -98,7 +98,10 @@ def run_scenario(sc: dict) -> dict:
         error = None
         said = re.sub(r"\[(?!low-confidence|HANGUP)[^\]]*\]", " ", rr.content.replace('"', ""))  # persona junk
         said = re.sub(r"\s+", " ", said).strip()
-        premature = not agent.ended and not GOODBYE.search(agent_text or "")
+        # A hangup is legitimate only after the agent ended the call or said goodbye without asking anything.
+        # ("धन्यवाद जी! ... दो मिनट बात हो सकती है?" thanks the retailer but is a question, not a goodbye.)
+        said_bye = bool(GOODBYE.search(agent_text or "")) and "?" not in (agent_text or "")
+        premature = not agent.ended and not said_bye
         if (HANGUP in said or not said) and premature and nudges < 2:
             # The simulated retailer hung up before the agent said goodbye: that tests the
             # retailer model, not the agent. Ask it to reply instead (at most twice).
