@@ -127,7 +127,7 @@ def providers(only: str | None = None) -> list[dict]:
     only = only or os.getenv("LLM_ONLY") or ""
     names = [n.strip() for n in only.split(",") if n.strip()]
     return [p for n in names for p in config.LLM_PROVIDERS if p["name"] == n] if names \
-        else list(config.LLM_PROVIDERS)
+        else [p for p in config.LLM_PROVIDERS if not p.get("harness_only")]
 
 
 def chat(messages: list[dict], tools: list[dict] | None = None, only: str | None = None,

@@ -49,11 +49,15 @@ LLM_PROVIDERS = [
     {"name": "gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
      "key_env": "GEMINI_API_KEY", "model": "gemini-3.5-flash-lite", "extra_body": {}},
     {"name": "gemini_flash", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
-     "key_env": "GEMINI_API_KEY", "model": "gemini-3.5-flash", "extra_body": {}},
+     "key_env": "GEMINI_API_KEY", "model": "gemini-3.5-flash", "extra_body": {}, "harness_only": True},
+    # Separate Groq quota from gpt-oss-120b, so the simulated retailer never starves the agent's fallback.
+    {"name": "groq_small", "base_url": "https://api.groq.com/openai/v1",
+     "key_env": "GROQ_API_KEY", "model": "openai/gpt-oss-20b",
+     "extra_body": {"reasoning_effort": "low"}, "harness_only": True},
 ]
-# The simulated retailer in the scenario harness (M3) uses the free Gemini key. Full Flash follows
-# the retailer scripts better than Flash Lite (Lite went off-script in ~3 of 22 calls per run).
-HARNESS_RETAILER_PROVIDERS = "gemini_flash,gemini,groq"
+# The simulated retailer in the scenario harness (M3): free providers only. Gemini's free tier ran out
+# on 9 Dec (Flash: 20 requests/day; Flash Lite: 500/day), so Groq gpt-oss-20b goes first, one call at a time.
+HARNESS_RETAILER_PROVIDERS = "groq_small,gemini"
 
 LLM_TIMEOUT_S = 30
 LLM_TEMPERATURE = 0.3
