@@ -91,6 +91,11 @@ class Call:
         self.cost.stt_seconds += seconds
         self.push({"type": "transcript", "text": t.text, "language": t.language, "confidence": t.confidence,
                    "low_confidence": t.low_confidence, "provider": t.provider, "latency_s": t.latency_s})
+        if not self.agent or self.agent.ended:
+            return
+        if not t.text.strip():                       # silence / noise: instant re-ask, no LLM
+            self.say(self.agent.didnt_hear(), voice, {"stt_s": t.latency_s})
+            return
         lang = t.language if not t.low_confidence else None
         self.respond(t.for_agent(), voice, {"stt_s": t.latency_s}, lang)
 

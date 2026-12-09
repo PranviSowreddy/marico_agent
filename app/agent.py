@@ -92,6 +92,12 @@ COMPLAINT = re.compile(r"kam (aa|mil|th|nikl|pahunch)|kam diya|kam bheja|galat|s
                        r"complain|wrong|missing|nahi aaya|nahin aaya|nahi aaye|less than|leak|"
                        r"कम आ|कम मिल|गलत|ग़लत|खराब|ख़राब|टूट|शिकायत", re.I)
 
+# Nothing intelligible was heard: answered instantly, without an LLM call.
+REPEAT_LINE = {
+    "Hindi": "माफ़ कीजिए जी, आवाज़ साफ़ नहीं आई। क्या आप दोबारा बोलेंगे?",
+    "English": "Sorry, I couldn't hear that clearly. Could you say it again?",
+}
+
 OPENING_USER_TURN = "(The call connects. The retailer picks up and says: \"Hello?\")"
 
 
@@ -209,6 +215,14 @@ class Agent:
         self.messages[-1] = {"role": "assistant", "content": new}
         self.session.log("language_rewrite", to=lang)
         return new
+
+    def didnt_hear(self) -> str:
+        """Empty transcript (silence, noise): ask to repeat in the current language, no LLM call."""
+        line = REPEAT_LINE.get(self.session.language, REPEAT_LINE["English"])
+        self.session.log("didnt_hear")
+        self.session.log("said", text=line)
+        self._emit("agent_said", text=line)
+        return line
 
     def hangup(self) -> str:
         """Close the call with an outcome decided in code: the retailer hung up, the line dropped,

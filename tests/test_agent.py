@@ -308,3 +308,20 @@ def test_complaint_is_logged_even_if_model_ignores_it(oms):
 def test_hinglish_with_le_lijiye():
     from app.language import detect
     assert detect("Haan, 13 bottles Saffola Gold 1 litre le lijiye.", "Hindi", "Hindi") == "Hindi"
+
+
+def test_didnt_hear_is_instant_and_in_current_language(oms):
+    a = Agent("R003", oms, chat=scripted())          # any LLM call would raise StopIteration
+    assert "दोबारा" in a.didnt_hear()
+    a.session.language = "English"
+    assert "say it again" in a.didnt_hear()
+
+
+def test_ambiguous_first_answer_does_not_lock_owner_out(oms):
+    # The model wrongly calls verify_identity(false) on "Saffola Gold 5 liter"; code refuses.
+    chat = scripted([call("verify_identity", confirmed=False)],
+                    "Sorry ji, am I speaking with the owner of Friends Provisions?")
+    a = Agent("R003", oms, chat=chat)
+    a.opening()
+    a.respond("Saffola Gold 5 liter")
+    assert a.session.outcome is None and not a.session.identity_checked
