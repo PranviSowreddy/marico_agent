@@ -41,7 +41,8 @@ class CallSession:
     last_agent_text: str | None = None
     lost_demand_logged: set = field(default_factory=set)
     declined: set = field(default_factory=set)       # SKUs the retailer said no to after a suggestion
-    number_needs_confirming: str | None = None         # bare number to a yes/no question: confirm before adding
+    number_needs_confirming: str | None = None
+    cross_sell_offered_at: str | None = None         # bare number to a yes/no question: confirm before adding
 
     def __post_init__(self):
         self.order = Order(self.retailer_id, self.store)
@@ -78,9 +79,10 @@ NOT_RETAILER = re.compile(
     r"गलत नंबर|ग़लत नंबर|मालिक नहीं|नहीं हैं|यह .*नहीं|पापा|भाई|बेटा", re.I)
 
 
-_ID_YES = re.compile(r"\b(haan|han|haa|haanji|yes|yeah|yep|sahi|bilkul|correct|right|ji haan|ji ha|ha ji|"
-                     r"bol raha|bol rahi|bol rahe|main hi|hum hi|speaking)\b|हाँ|हां|हा जी|जी हाँ|सही|बिल्कुल|"
-                     r"बोल रहा|बोल रही|मैं ही|हम ही|^\s*(जी|ji)\W*$", re.I)
+_ID_YES = re.compile(r"\b(haan|han|haa|haanji|yes|yeah|yep|sahi|bilkul|correct|right|ji haan|ji ha|ha ji|pakka|"
+                     r"pakki|theek|thik|haan bolo|bolo ji|boliye|bol raha|bol rahi|bol rahe|main hi|hum hi|speaking)\b|"
+                     r"हाँ|हां|हा जी|जी हाँ|सही|बिल्कुल|पक्का|ठीक|बोलिए|बोलो जी|बोल रहा|बोल रही|मैं ही|हम ही|"
+                     r"^\s*(जी|ji)\W*$", re.I)
 
 
 def _shop_confirmed(s: CallSession) -> bool:
@@ -92,7 +94,8 @@ def _shop_confirmed(s: CallSession) -> bool:
     if words and all(w in said.lower() for w in words):
         return True
     asked = name.split()[0] in (s.last_agent_text or "").lower()
-    return bool(asked and _ID_YES.search(said) and not _NO.search(said))
+    question = re.search(r"\b(kaun|who|kya|what|kahan|where|kis)\b|कौन|क्या|कहाँ", said, re.I)
+    return bool(asked and _ID_YES.search(said) and not _NO.search(said) and not question)
 
 
 def verify_identity(s: CallSession, confirmed: bool) -> dict:
@@ -339,10 +342,20 @@ def spoken_read_back(s: CallSession, language: str) -> str:
     total. Unit prices and line values stay on screen and in the order record."""
     summ = s.order.summary()
     if language == "Hindi":
-        items = " ".join(f"{ln['product']} {ln['pack_size']}, {ln['quantity_units']} पीस।" for ln in summ["lines"])
+        items = " ".join(f"{ln['product']} {ln['pack_size']}, {ln['quantity_units']} पैक।" for ln in summ["lines"])
         return f"आपका ऑर्डर: {items} कुल {_inr(summ['total_value_inr'])} रुपये। यह ऑर्डर कन्फ़र्म कर दूँ?"
-    items = " ".join(f"{ln['product']} {ln['pack_size']}, {ln['quantity_units']} pieces." for ln in summ["lines"])
+    items = " ".join(f"{ln['product']} {ln['pack_size']}, {ln['quantity_units']} packs." for ln in summ["lines"])
     return f"Your order: {items} Total {_inr(summ['total_value_inr'])} rupees. Shall I confirm this order?"
+
+
+def spoken_confirmation(s: CallSession, language: str) -> str:
+    """Said once the order is saved: explicit, from the real order."""
+    summ = s.order.summary()
+    if language == "Hindi":
+        items = "; ".join(f"{ln['product']} {ln['pack_size']}, {ln['quantity_units']} पैक" for ln in summ["lines"])
+        return f"आपका ऑर्डर कन्फ़र्म हो गया है: {items}। कुल {_inr(summ['total_value_inr'])} रुपये। धन्यवाद जी!"
+    items = "; ".join(f"{ln['product']} {ln['pack_size']}, {ln['quantity_units']} packs" for ln in summ["lines"])
+    return f"Your order is confirmed: {items}. Total {_inr(summ['total_value_inr'])} rupees. Thank you!"
 
 
 def read_back_order(s: CallSession) -> dict:
@@ -400,6 +413,7 @@ def offer_cross_sell(s: CallSession) -> dict:
         return {"ok": False, "error": "already_offered",
                 "message": "A cross-sell was already suggested in this call. Do not suggest another."}
     s.cross_sell_offered = True
+    s.cross_sell_offered_at = s.last_retailer_text      # the answer must come in a later turn
     pick = recommend.cross_sell(s.retailer_id, s.store, exclude=set(s.order.lines))
     s.log("cross_sell_offered", pick=pick)
     if not pick:
@@ -413,6 +427,9 @@ def offer_cross_sell(s: CallSession) -> dict:
 def record_cross_sell_response(s: CallSession, accepted: bool) -> dict:
     if not s.cross_sell:
         return {"ok": False, "error": "no_cross_sell", "message": "No cross-sell was offered."}
+    if s.cross_sell_offered_at == s.last_retailer_text:
+        return {"ok": False, "error": "not_asked_yet",
+                "message": "You have not asked the retailer yet. Say the suggestion now and wait for their answer."}
     s.cross_sell["accepted"] = bool(accepted)
     s.log("cross_sell_response", accepted=bool(accepted))
     return {"ok": True}

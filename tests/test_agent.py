@@ -35,23 +35,53 @@ def oms(tmp_path):
 
 
 def test_full_order_through_agent_loop(oms):
+    """The real flow, turn by turn. Code verifies the shop on "haan ji", speaks the read-back and the
+    confirmation itself (no LLM call for those), and closes the call with ORDER_PLACED."""
     chat = scripted(
-        [call("verify_identity", confirmed=True)], "धन्यवाद जी। दो मिनट हैं?",
-        [call("add_item", sku_id="P001", quantity=10)],
-        [call("update_item", sku_id="P001", quantity=15)],
-        [call("offer_cross_sell")], [call("record_cross_sell_response", accepted=False)],
-        [call("read_back_order")], "Parachute 500 ml, 15 पीस। कन्फ़र्म करूँ?",
-        [call("confirm_order")], [call("end_call", outcome="ORDER_PLACED")], "धन्यवाद जी!",
+        "धन्यवाद जी! आपका रेगुलर ऑर्डर लेने के लिए कॉल किया है — अभी दो मिनट बात हो सकती है?",   # turn 1
+        [call("add_item", sku_id="P001", quantity=15)], "15 पैक जोड़ दिए। और कुछ?",              # turn 2
+        [call("offer_cross_sell")], "Livon Serum 50 ml का ट्रायल पैक लेना चाहेंगे?",            # turn 3
+        [call("record_cross_sell_response", accepted=False)], [call("read_back_order")],          # turn 4
+        [call("confirm_order")],                                                                 # turn 5
     )
     a = Agent("R003", oms, chat=chat)
     a.opening()
     a.respond("haan ji")
-    a.respond("10 Parachute 500... nahi, 15 kar do")
-    a.respond("haan confirm")
+    assert a.session.identity_verified                                   # verified in code
+    a.respond("Parachute 500 ml 15 bhej do")
+    a.respond("bas itna hi")
+    rb = a.respond("nahi, trial nahi chahiye")
+    assert rb.startswith("आपका ऑर्डर: Parachute Coconut Oil 500 ml, 15 पैक।")
+    done = a.respond("haan confirm")
+    assert done.startswith("आपका ऑर्डर कन्फ़र्म हो गया है") and "2,640" in done
     assert a.ended and a.session.outcome == "ORDER_PLACED"
     [order] = oms.orders(a.session.call_id)
     assert order["lines"][0]["quantity_units"] == 15
-    assert a.usage["llm_calls"] == 11  # greeting is a template, no LLM call
+    assert a.usage["llm_calls"] == 8          # no LLM calls for greeting, read-back or confirmation speech
+
+
+def test_cross_sell_answer_needs_a_later_turn(oms):
+    from app.tools import call_tool
+    s = Agent("R003", oms, chat=scripted()).session
+    call_tool(s, "verify_identity", {"confirmed": True})
+    s.last_retailer_text = "Parachute 500 ml 10 bhej do"
+    call_tool(s, "add_item", {"sku_id": "P001", "quantity": 10})
+    s.last_retailer_text = "bas itna hi"
+    call_tool(s, "offer_cross_sell", {})
+    assert call_tool(s, "record_cross_sell_response", {"accepted": False})["error"] == "not_asked_yet"
+    s.last_retailer_text = "nahi chahiye"
+    assert call_tool(s, "record_cross_sell_response", {"accepted": False})["ok"]
+
+
+@pytest.mark.parametrize("heard,verified", [
+    ("हाँ बोलो जी", True), ("Pakka.", True), ("haan ji", True), ("ji", True), ("bilkul", True),   # call A, 9 Dec
+    ("Hello", False), ("who is this?", False), ("kaun bol raha hai?", False),
+])
+def test_clear_affirmative_verifies_shop_in_code(oms, heard, verified):
+    a = Agent("R003", oms, chat=scripted("ठीक है जी।", "ठीक है जी।"))
+    a.opening()
+    a.respond(heard)
+    assert a.session.identity_verified is verified
 
 
 def test_tool_error_is_fed_back_not_raised(oms):
@@ -436,7 +466,7 @@ def test_read_back_is_spoken_by_code_short_sentences(oms):
     call_tool(a.session, "offer_cross_sell", {})
     a.session.language = "English"
     out = a.respond("No, that's all, please read it back")
-    assert out == "Your order: Saffola Oats 500 g, 13 pieces. Total 1,976 rupees. Shall I confirm this order?"
+    assert out == "Your order: Saffola Oats 500 g, 13 packs. Total 1,976 rupees. Shall I confirm this order?"
     assert "152" not in out                                   # unit prices stay on screen only
 
 

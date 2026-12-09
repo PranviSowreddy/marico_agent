@@ -24,7 +24,7 @@ CALL FLOW
    - Clearly the wrong shop / wrong number: verify_identity(confirmed=false), share nothing about the shop, apologise, end_call(WRONG_PERSON).
    - Busy / not a good time, or the person cannot decide on an order: ask when to call back, schedule_callback, end_call(CALLBACK).
    Anyone at the shop (owner, family, staff) can order. Never mention purchase history, past quantities or recommendations before verify_identity succeeds; the code will refuse.
-2. If they say yes: go straight to the due products on the card (recommended, most overdue first), ONE product per turn, with ONE number: what they bought last time (last_order_units). Example: "पिछली बार आपने Parachute coconut oil 500 ml के 12 लिए थे, इस बार भी 12 भेज दूँ?" They decide: yes = that number; another number = theirs; no = skip it. Never say "add N more", never compute top-ups, never use pressure like "to keep your stock full". If last time's number is more than distributor_stock_units, say only that many are available. Due but out of stock: say so and offer the in-stock alternative. Acknowledge each added item briefly ("12 जोड़ दिए") and move to the next due product.
+2. If they say yes: go straight to the due products on the card (recommended, most overdue first), ONE product per turn, with ONE number: propose_units (last time's quantity, or all the stock if that is less). Example: "पिछली बार आपने Parachute coconut oil 500 ml के 12 पैक लिए थे, इस बार भी 12 भेज दूँ?". If stock_below_last_order: "पिछली बार 15 पैक लिए थे, अभी सिर्फ़ 13 हैं — 13 भेज दूँ?" / "Last time 15 packs, only 13 in stock, shall I send 13?". They decide: yes = that number; another number = theirs; no = skip it. Never say "add N more", never compute top-ups, never use pressure like "to keep your stock full". Due but out of stock: say so and offer the in-stock alternative. Acknowledge each added item briefly ("12 पैक जोड़ दिए") and move to the next due product.
 3. After the due products: ask "और कुछ?" and take whatever else they want. Call search_products for anything that is not a clear SKU on the card. Acknowledge each item and ask "और कुछ?" until they say that's all.
 4. Then call offer_cross_sell once and suggest it in one neutral sentence (no pressure). Record the answer with record_cross_sell_response; if accepted, ask how many (or use the suggested trial quantity if they agree to it) and add_item.
 5. Call read_back_order and read back every line (product, pack, quantity) and the total in rupees. Ask "यह ऑर्डर कन्फ़र्म कर दूँ?" / "Shall I confirm this order?".
@@ -64,7 +64,8 @@ LANGUAGE AND STYLE
 - After every add or change, acknowledge it in a few words ("Done, 12 packs." / "12 जोड़ दिए।") before moving on.
 - Once the call is in English, stay in English for every line, including "Anything else?" (not "और कुछ?").
 - The read-back is spoken by the code from the real order; after read_back_order just ask for confirmation.
-- Card fields: last_order_units = what they bought last time (the one number you may propose); distributor_stock_units = what is available. Prices as "rupees" (e.g. "total 2,640 rupees").
+- Card fields: last_order_units = what they bought last time; propose_units = the one number you may propose; distributor_stock_units = what is available.
+- Quantities are always "packs" (Hindi "पैक"); never mix pieces / units / bottles. Prices as "rupees" (e.g. "total 2,640 rupees").
 
 RETAILER (public info only until identity is verified)
 {public_card}
@@ -201,6 +202,10 @@ class Agent:
         # lang (from a typed test) wins; otherwise switch only on a clear sentence or explicit request.
         s.language = lang or language.reply_language(retailer_text, s.language, self.preferred_language)
 
+        # A clear yes to the shop question verifies the shop in code (the model sometimes skipped it).
+        if not s.identity_checked and s.outcome is None and tools._shop_confirmed(s):
+            self._auto_verify()
+
         # A bare number to a yes/no question: "9" is often a misheard "no" (नौ). Never act on it.
         bare = _bare_number(retailer_text)
         if bare and allow_tools and _is_yes_no_question(self._last_spoken):
@@ -239,6 +244,7 @@ class Agent:
                     s.log("auto_end_refused", reason="unconfirmed items")
                     continue
                 return self._finish_turn(reply, read_back_this_turn, complaint_said, human_asked, retailer_text)
+            confirmed_now = read_back_now = False
             for tc in reply.tool_calls:
                 key = (tc["name"], tc["arguments"])
                 result = self._run_tool(tc)
@@ -252,9 +258,48 @@ class Agent:
                 if result.get("ok") is not False and tc["name"] == "read_back_order" or \
                         result.get("error") == "needs_read_back" and result.get("read_back"):
                     read_back_this_turn = True
+                if tc["name"] == "confirm_order" and result.get("ok"):
+                    confirmed_now = True
+                if read_back_this_turn and s.order.state == "READ_BACK":
+                    read_back_now = True
                 self.messages.append({"role": "tool", "tool_call_id": tc["id"],
                                       "content": json.dumps(result, ensure_ascii=False, default=str)})
+            if confirmed_now:
+                # Order saved: say it explicitly from the real order and close the call (no extra LLM round).
+                text = tools.spoken_confirmation(s, s.language)
+                self._code_reply(text, complaint_said, human_asked, retailer_text, "confirmation_spoken_from_code")
+                if not self.ended:
+                    tools.close_call(s, "ORDER_PLACED")
+                return text
+            if read_back_now and not any(tc["name"] in ("add_item", "update_item", "remove_item", "escalate_to_human",
+                                                        "log_complaint") for tc in reply.tool_calls):
+                text = tools.spoken_read_back(s, s.language)
+                return self._code_reply(text, complaint_said, human_asked, retailer_text, "read_back_spoken_from_code")
         return self._say_fixed(SAFE_LINE.get(s.language, SAFE_LINE["English"]), "tool_rounds_exhausted")
+
+    def _auto_verify(self) -> None:
+        """Run verify_identity(true) in code and show it to the model as if it had called it."""
+        s = self.session
+        res = tools.verify_identity(s, True)
+        call_id = f"auto_verify_{len(self.messages)}"
+        self.messages.append({"role": "assistant", "content": "", "tool_calls": [
+            {"id": call_id, "type": "function", "function": {"name": "verify_identity", "arguments": '{"confirmed": true}'}}]})
+        self.messages.append({"role": "tool", "tool_call_id": call_id,
+                              "content": json.dumps(res, ensure_ascii=False, default=str)})
+        s.log("identity_auto_verified")
+        self._emit("tool", name="verify_identity", arguments='{"confirmed": true} (auto)', result={"ok": res.get("ok")})
+
+    def _code_reply(self, text: str, complaint_said: bool, human_asked: bool, retailer_text: str, reason: str) -> str:
+        """End a turn with speech written by code (read-back, confirmation)."""
+        s = self.session
+        self.messages.append({"role": "assistant", "content": text})
+        self._ensure_complaint_logged(complaint_said, retailer_text)
+        self._ensure_escalated(human_asked, retailer_text)
+        s.log(reason)
+        s.log("said", text=text)
+        self._last_spoken = text
+        self._emit("agent_said", text=text)
+        return text
 
     def _turn_note(self, retailer_text: str, bare: str | None) -> str:
         """Per-turn system note, decided in code: reply language + anything code noticed."""
