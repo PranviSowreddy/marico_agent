@@ -148,6 +148,46 @@ def search_products(s: CallSession, query: str) -> dict:
     return {"ok": True, **res.as_dict()}
 
 
+_CATEGORY_WORDS = {  # what retailers say -> Category / Brand values in the data
+    "oil": ["Coconut oil", "Edible oil"], "tel": ["Coconut oil", "Edible oil"], "nariyal": ["Coconut oil"],
+    "coconut": ["Coconut oil"], "cooking": ["Edible oil"], "edible": ["Edible oil"], "khana": ["Edible oil"],
+    "food": ["Foods"], "foods": ["Foods"], "oats": ["Foods"], "honey": ["Foods"], "nashta": ["Foods"],
+    "hair": ["Personal care", "Coconut oil"], "personal": ["Personal care"], "care": ["Personal care"],
+    "deo": ["Personal care"], "serum": ["Personal care"], "gel": ["Personal care"],
+}
+
+
+def list_available_products(s: CallSession, category: str = "") -> dict:
+    """In-stock products at this retailer's distributor (never out-of-stock ones), optionally filtered by
+    brand or category, ranked by what this retailer buys. At most 4 items; the rest are counted."""
+    store = s.store
+    in_stock = [sku for sku in store.products if store.available(s.retailer_id, sku) > 0]
+    words = catalog.normalise(category or "").split()
+    brands = catalog._detect_brands(words)
+    cats = {c for w in words for c in _CATEGORY_WORDS.get(w, [])}
+    if brands or cats:
+        picked = [sku for sku in in_stock if store.products[sku]["Brand"] in brands
+                  or (not brands and store.products[sku]["Category"] in cats)]
+    else:
+        picked = in_stock
+    history = store.history_for(s.retailer_id) if s.identity_verified else {}
+    picked.sort(key=lambda sku: (sku not in history, -store.available(s.retailer_id, sku), sku))
+    groups: dict[str, set] = {}
+    for sku in picked:
+        p = store.products[sku]
+        groups.setdefault(p["Category"], set()).add(p["Brand"])
+    items = [{"sku_id": sku, "name": store.products[sku]["display"],
+              "price_inr": int(store.products[sku]["Distributor_Billing_Price_INR"]),
+              "available_units": store.available(s.retailer_id, sku), "usually_buys": sku in history}
+             for sku in picked[:4]]
+    return {"ok": True, "filter": category or None,
+            "categories": {c: sorted(b) for c, b in sorted(groups.items())},
+            "items": items, "more_available": max(0, len(picked) - 4),
+            "message": "Answer by brand/category first (e.g. 'Parachute and Nihar coconut oil, Saffola oils and "
+                       "oats, Livon and Set Wet personal care'), then name up to these items, and offer to tell more. "
+                       "Never mention a product that is not in this list (out-of-stock items are excluded)."}
+
+
 def check_stock(s: CallSession, sku_id: str) -> dict:
     if sku_id not in s.store.products:
         return {"ok": False, "error": "unknown_sku", "message": "Unknown SKU. Use search_products."}
@@ -474,6 +514,9 @@ TOOL_SCHEMAS = [
     _schema("search_products", "Find SKUs for what the retailer said. Pass only the product words, not quantity.",
             {"query": {"type": "string"}}, ["query"]),
     _schema("check_stock", "Distributor stock for a SKU.", {"sku_id": _SKU}, ["sku_id"]),
+    _schema("list_available_products", "What can they order? In-stock products at their distributor, optionally "
+            "for a brand or category the retailer named (e.g. 'oil', 'Saffola', 'personal care'). Max 4 items.",
+            {"category": {"type": "string", "description": "Brand or category words the retailer used; empty for all"}}),
     _schema("add_item", "Add units of a SKU to the order (adds to any existing quantity).",
             {"sku_id": _SKU, "quantity": _QTY, "unit": _UNIT}, ["sku_id", "quantity"]),
     _schema("update_item", "Set the quantity of a SKU already in the order (replaces old quantity).",
@@ -503,7 +546,8 @@ TOOL_SCHEMAS = [
 
 TOOL_FUNCS = {
     "verify_identity": verify_identity, "get_retailer_context": get_retailer_context,
-    "search_products": search_products, "check_stock": check_stock, "add_item": add_item,
+    "search_products": search_products, "check_stock": check_stock,
+    "list_available_products": list_available_products, "add_item": add_item,
     "update_item": update_item, "remove_item": remove_item, "read_back_order": read_back_order,
     "confirm_order": confirm_order, "offer_cross_sell": offer_cross_sell,
     "record_cross_sell_response": record_cross_sell_response, "schedule_callback": schedule_callback,

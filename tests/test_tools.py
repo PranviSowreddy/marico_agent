@@ -404,3 +404,13 @@ def test_escalation_ticket_keeps_pending_order(call, oms):              # voice 
 def test_short_stock_message_offers_send_now_note_rest(call):
     res = call_tool(call, "add_item", {"sku_id": "P006", "quantity": 20})
     assert res["error"] == "exceeds_stock" and "send 13 now" in res["message"] and "7 more" in res["message"]
+
+
+def test_list_available_products_in_stock_ranked_max_four(call):
+    res = call_tool(call, "list_available_products", {})
+    names = [i["sku_id"] for i in res["items"]]
+    assert len(names) == 4 and res["more_available"] == 15                 # 19 in stock at D001
+    assert all(i["usually_buys"] for i in res["items"])                     # R003's own products first
+    assert call_tool(call, "list_available_products", {"category": "Livon"})["items"][0]["sku_id"] == "P013"
+    assert all(i["sku_id"] != "P012" for i in call_tool(call, "list_available_products",
+                                                         {"category": "personal care"})["items"])   # OOS never listed
