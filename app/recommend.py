@@ -136,7 +136,8 @@ def cross_sell(retailer_id: str, store: Store | None = None, exclude: set[str] |
         reason = f"{opp}: trial pack of {p['display']}"
     qty = min(qty, store.available(retailer_id, sku))
     return {"sku_id": sku, "name": p["display"], "suggested_qty": qty,
-            "unit_price_inr": int(p["Distributor_Billing_Price_INR"]), "reason": reason}
+            "unit_price_inr": int(p["Distributor_Billing_Price_INR"]), "reason": reason,
+            "margin_per_pack_inr": int(p["MRP_INR"]) - int(p["Distributor_Billing_Price_INR"])}
 
 
 def call_queue(store: Store | None = None) -> list[dict]:
@@ -198,7 +199,9 @@ def context_card(retailer_id: str, verified: bool, store: Store | None = None) -
                          # the ONE number Asha proposes: last order, or all the stock if that is less
                          "propose_units": min(s["last_qty"], s["available_units"]),
                          "stock_below_last_order": s["available_units"] < s["last_qty"],
-                         "stock_status": s["stock_status"], "price_per_unit_inr": s["unit_price_inr"]}
+                         "stock_status": s["stock_status"], "price_per_unit_inr": s["unit_price_inr"],
+                         # the retailer's margin on one pack: MRP minus what they pay the distributor
+                         "margin_per_pack_inr": int(store.products[s["sku_id"]]["MRP_INR"]) - s["unit_price_inr"]}
                         for s in rec["recommended"]],
         "due_but_out_of_stock": [{"sku_id": s["sku_id"], "name": s["name"], "alternatives": s["alternatives"]}
                                  for s in rec["due_but_out_of_stock"]],

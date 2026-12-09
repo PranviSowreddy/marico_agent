@@ -108,3 +108,4 @@ ALLOWED_LANGUAGES = ("Hindi", "English")
 
 # ----------------------------------------------------------------------------- feature flags (9 Dec extras)
 WHATSAPP_PREVIEW = True     # mock WhatsApp confirmation after an order (outbox record, never sent)
+MENTION_MARGIN = True      # Asha mentions the margin per pack once, on the first due-product suggestion

@@ -65,7 +65,8 @@ LANGUAGE AND STYLE
 - Once the call is in English, stay in English for every line, including "Anything else?" (not "और कुछ?").
 - The read-back is spoken by the code from the real order; after read_back_order just ask for confirmation.
 - Card fields: last_order_units = what they bought last time; propose_units = the one number you may propose; distributor_stock_units = what is available.
-- Quantities are always "packs" (Hindi "पैक"); never mix pieces / units / bottles. Prices as "rupees" (e.g. "total 2,640 rupees").
+- Quantities are always "packs" (Hindi "पैक"); never mix pieces / units / bottles.
+- Mention the retailer's margin (margin_per_pack_inr) only when the per-turn note asks; never repeat it. Prices as "rupees" (e.g. "total 2,640 rupees").
 
 RETAILER (public info only until identity is verified)
 {public_card}
@@ -185,6 +186,7 @@ class Agent:
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "llm_calls": 0, "llm_usd": 0.0, "models": {}}
         self.on_event: Callable[[dict], None] | None = None  # UI hook (M4)
         self._last_spoken: str | None = None
+        self.margin_said = False
 
     @property
     def ended(self) -> bool:
@@ -337,6 +339,10 @@ class Agent:
         near = catalog.near_misses(retailer_text, s.store)
         if near:
             note += " " + near
+        if config.MENTION_MARGIN and s.identity_verified and not self.margin_said:
+            note += (" If this reply suggests a due product, mention once the retailer's margin on it from "
+                     "margin_per_pack_inr (e.g. \"इस पर आपका मार्जिन ₹42 प्रति पैक है\" / \"your margin is ₹42 a "
+                     "pack\"). Only this once in the call.")
         return note
 
     def _finish_turn(self, reply, read_back_this_turn: bool, complaint_said: bool, human_asked: bool,
@@ -352,6 +358,8 @@ class Agent:
             text = SAFE_LINE.get(s.language, SAFE_LINE["English"])
         if language.mismatch(text, s.language):
             text = self._rewrite_in(s.language, text)
+        if re.search(r"margin|मार्जिन", text, re.I):
+            self.margin_said = True                      # mentioned once: the note stops asking for it
         self.messages[-1] = {"role": "assistant", "content": text}
         self._ensure_complaint_logged(complaint_said, retailer_text)
         self._ensure_escalated(human_asked, retailer_text)

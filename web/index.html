@@ -280,7 +280,7 @@ function handle(m) {
 // ------------------------------------------------------------------ panel renderers
 function renderCard(c) {
   const sug = c.suggested_for_panel || {};
-  const rec = (c.recommended || []).map(r => `<tr><td>${esc(r.name)}</td><td class="n">${r.last_order_units}</td><td class="n">${sug[r.sku_id] ?? "-"}</td><td class="n">${r.distributor_stock_units}</td></tr>`).join("");
+  const rec = (c.recommended || []).map(r => `<tr><td>${esc(r.name)}</td><td class="n">${r.last_order_units}</td><td class="n">${sug[r.sku_id] ?? "-"}</td><td class="n">${r.distributor_stock_units}</td><td class="n">₹${r.margin_per_pack_inr}</td></tr>`).join("");
   const oos = (c.due_but_out_of_stock || []).map(r => esc(r.name)).join(", ");
   $("cardBox").className = "";
   $("cardBox").innerHTML = `<div class="kv">
@@ -289,7 +289,7 @@ function renderCard(c) {
       <div>Segment</div><div>${esc(c.segment)} · ${esc(c.outlet_type)} · cycle ${c.purchase_cycle_days} days · typical ${rupees(c.typical_order_value_inr)}</div>
       <div>Cross-sell</div><div>${c.cross_sell ? esc(c.cross_sell.name) + " ×" + c.cross_sell.suggested_qty : "none"}</div>
       ${oos ? `<div>Due, out of stock</div><div>${oos}</div>` : ""}</div>
-    <table style="margin-top:8px"><thead><tr><th>Recommended (most overdue)</th><th class="n">Last order</th><th class="n" title="last order × trend, capped by stock and basket">Suggested</th><th class="n">Stock</th></tr></thead><tbody>${rec}</tbody></table>
+    <table style="margin-top:8px"><thead><tr><th>Recommended (most overdue)</th><th class="n">Last order</th><th class="n" title="last order × trend, capped by stock and basket">Suggested</th><th class="n">Stock</th><th class="n" title="MRP minus billing price, per pack">Margin</th></tr></thead><tbody>${rec}</tbody></table>
     <div class="muted" style="margin-top:6px;font-size:12px">The agent sees this only after the retailer confirms who they are.</div>`;
 }
 function renderOrder(o) {

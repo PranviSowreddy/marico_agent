@@ -510,3 +510,21 @@ def test_missed_call_still_respects_do_not_call(oms):
 def test_complaint_detection_ignores_wrong_number(text, is_complaint):
     from app.agent import COMPLAINT
     assert bool(COMPLAINT.search(text)) is is_complaint
+
+
+def test_margin_mentioned_once_then_note_stops(oms):                   # step 1b
+    from app.tools import call_tool
+    chat = scripted("पिछली बार Saffola Oats 500 g के 15 पैक लिए थे, अभी 13 हैं। इस पर आपका मार्जिन ₹38 प्रति पैक है। 13 भेज दूँ?",
+                    "ठीक है जी। Saffola Oats 1 kg के 7 पैक भेज दूँ?")
+    a = Agent("R003", oms, chat=chat)
+    call_tool(a.session, "verify_identity", {"confirmed": True})
+    a.respond("haan boliye")
+    assert "margin_per_pack_inr" in chat.seen[0]["messages"][-1]["content"] and a.margin_said
+    a.respond("nahi abhi nahi")
+    assert "margin_per_pack_inr" not in chat.seen[1]["messages"][-1]["content"]
+
+
+def test_card_margin_is_mrp_minus_billing():
+    from app import recommend
+    c = recommend.context_card("R003", True)
+    assert {r["sku_id"]: r["margin_per_pack_inr"] for r in c["recommended"]} == {"P009": 38, "P010": 70, "P006": 42}
