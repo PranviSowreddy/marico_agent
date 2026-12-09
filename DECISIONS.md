@@ -27,7 +27,7 @@ Each line: decision, why. Thresholds live in `app/config.py`.
 | 15 | Reasoning effort "low" | Same accuracy as medium on the risky turns (10/10), ~2× faster |
 | 16 | Replies containing tool-call text are rejected; retry once, then next provider | Prevented "order placed" being said when nothing was saved |
 | 17 | Greeting turn has no tools; private context only after `verify_identity` | CS15, privacy by design |
-| 18 | Identity locked after "not the retailer"; agent still asks when the owner can be reached and books a callback | Privacy first, no dead call |
+| 18 | Identity = the right **shop**, not the owner: anyone at the shop who can order counts, and starting to order counts as confirming. Locked only on a clear "wrong shop / wrong number" (code checks the words; an ambiguous answer gets asked again). If the person can't decide, a callback is booked | Privacy (CS15) without blocking real kirana practice (son/staff order); changed 9 Dec after live testing |
 | 19 | Persona: Asha, female voice, **discloses she is an AI** in the greeting and whenever asked | Consent-based, compliant calling; trust over short-term order value |
 | 20 | Full conversation history every turn | Reliability first in the prototype (cost: see deck notes) |
 | 21 | Hindi in Devanagari, brand names in English | Correct TTS pronunciation |

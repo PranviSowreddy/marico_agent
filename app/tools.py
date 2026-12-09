@@ -85,16 +85,17 @@ def verify_identity(s: CallSession, confirmed: bool) -> dict:
         # Locking a real owner out on an ambiguous answer is worse than asking once more.
         s.log("identity_unclear", heard=s.last_retailer_text)
         return {"ok": False, "error": "identity_unclear",
-                "message": "The retailer did not clearly say this is the wrong shop or that they are not the owner. "
-                           "Do not decide yet: politely ask once more if you are speaking with the owner of the shop."}
+                "message": "They did not clearly say this is the wrong shop or a wrong number. If they are ordering "
+                           "or speaking for the shop, call verify_identity(confirmed=true); otherwise ask once more "
+                           "whether this is the shop."}
     s.identity_checked = True
     s.identity_verified = bool(confirmed)
     s.log("identity", confirmed=bool(confirmed))
     if not confirmed:
         s.outcome = "WRONG_PERSON"
         return {"ok": True, "verified": False,
-                "message": "Not the retailer. Share no order or purchase details. If it is the right shop, ask when "
-                           "the owner can be reached and call schedule_callback; then end_call(WRONG_PERSON)."}
+                "message": "Wrong shop or wrong number. Share no order or purchase details; apologise and "
+                           "end_call(WRONG_PERSON)."}
     return {"ok": True, "verified": True, "context": recommend.context_card(s.retailer_id, True, s.store)}
 
 
@@ -155,6 +156,9 @@ def _order_op(s: CallSession, fn, *args) -> dict:
 _YES = re.compile(r"\b(haan|han|haa|ha|ji|yes|yeah|ok|okay|theek|thik|chalega|bhej|bhejo|bhejiye|de|do|dedo|"
                   r"daal|daalo|dal|add|kar|karo|lagao|laga|sure|done|dono|sab|wahi|same|please|zaroor)\b|"
                   r"हाँ|हां|जी|ठीक|भेज|डाल|दो|दे दो", re.I)
+_SAID_QTY = re.compile(r"\d+|\b(ek|do|teen|char|chaar|paanch|panch|chhe|saat|aath|nau|das|gyarah|barah|bees|"
+                  r"pachees|tees|pachas|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty|"
+                  r"dozen|darjan)\b|एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|नौ|दस|बारह|बीस", re.I)
 _NO = re.compile(r"\b(nahi|nahin|nai|na|no|mat|not|don't|dont)\b|नहीं|मत", re.I)
 
 
@@ -169,7 +173,8 @@ def _requested(s: CallSession, sku_id: str) -> bool:
     if catalog.mentions(said, sku_id, s.store):
         return True
     proposed = s.last_agent_text and catalog.mentions(s.last_agent_text, sku_id, s.store)
-    return bool(proposed and _YES.search(said) and not _NO.search(said))
+    # A yes, or an answer with a quantity ("2 cans", "das"), to the product the agent just named.
+    return bool(proposed and (_YES.search(said) or _SAID_QTY.search(said)) and not _NO.search(said))
 
 
 def _spoken_read_back_ok(s: CallSession) -> bool:

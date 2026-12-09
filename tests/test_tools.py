@@ -306,3 +306,11 @@ def test_wrong_person_needs_a_clear_statement(oms, heard, locks):
     res = call_tool(s, "verify_identity", {"confirmed": False})
     assert (s.outcome == "WRONG_PERSON") is locks
     assert locks or res["error"] == "identity_unclear"
+
+
+@pytest.mark.parametrize("retailer_said,allowed", [("2 cans", True), ("do bhej do", True), ("दस", True),
+                                                    ("No, not that one", False)])
+def test_quantity_answer_to_named_product_counts_as_request(call, retailer_said, allowed):
+    call.last_agent_text = "Sure ji, how many units of Saffola Gold 5 litre would you like to order?"
+    call.last_retailer_text = retailer_said
+    assert call_tool(call, "add_item", {"sku_id": "P007", "quantity": 2})["ok"] is allowed
