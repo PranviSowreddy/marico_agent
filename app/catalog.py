@@ -138,6 +138,18 @@ def _detect_brands(tokens: list[str]) -> set[str]:
     return found
 
 
+def mentions(text: str, sku_id: str, store: Store | None = None) -> bool:
+    """Does the text name this product's brand, or a distinctive product word (oats, serum, honey...)?
+    Brand-level is enough here: picking the exact pack is search's job."""
+    store = store or get_store()
+    p = store.products[sku_id]
+    tokens = normalise(text or "").split()
+    if p["Brand"] in _detect_brands(tokens):
+        return True
+    name = f"{p['Product_Name']} {p['Category']}".lower()
+    return any(t in KEYWORDS and t not in ("tel", "oil") and any(w in name for w in KEYWORDS[t]) for t in tokens)
+
+
 def _keyword_hits(tokens: list[str]) -> list[list[str]]:
     hits = []
     for tok in tokens:

@@ -113,8 +113,8 @@ def _for_provider(messages: list[dict], name: str) -> list[dict]:
         if m.get("tool_calls"):
             calls = []
             for tc in m["tool_calls"]:
-                tc = {k: v for k, v in tc.items() if k != "extra_content" or name == "gemini"}
-                if name == "gemini" and "extra_content" not in tc:
+                tc = {k: v for k, v in tc.items() if k != "extra_content" or name.startswith("gemini")}
+                if name.startswith("gemini") and "extra_content" not in tc:
                     tc["extra_content"] = _GEMINI_PLACEHOLDER
                 calls.append(tc)
             m = {**m, "tool_calls": calls}

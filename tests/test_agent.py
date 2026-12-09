@@ -290,3 +290,10 @@ def test_pack_choice_message_has_stock():
     from app.catalog import search
     r = search("10 litre Saffola Gold", "R003").as_dict()
     assert "10 x 1 litre (13 in stock)" in r["message"] and "2 x 5 litre (7 in stock)" in r["message"]
+
+
+def test_complaint_words_trigger_hint(oms):
+    chat = scripted("माफ़ कीजिए जी, मैं इसे दर्ज कर रही हूँ।")
+    a = Agent("R003", oms, chat=chat)
+    a.respond("haan main hi owner hoon, pichli delivery mein Saffola Oats 3 packet kam aaye the")
+    assert "log_complaint" in chat.seen[0]["messages"][-1]["content"]

@@ -87,6 +87,11 @@ GREETINGS = {
     "English": "Hello, this is Asha, Marico's AI sales assistant. Am I speaking with the owner of {name}?",
 }
 
+# Words that signal a complaint about a past order (code notices; the LLM logs it).
+COMPLAINT = re.compile(r"kam aa|kam mil|kam tha|kam the|galat|short|damage|toot|tuta|tuti|expire|kharab|shikayat|"
+                       r"complain|wrong|missing|nahi aaya|nahin aaya|nahi aaye|less than|leak|"
+                       r"कम आ|कम मिल|गलत|ग़लत|खराब|ख़राब|टूट|शिकायत", re.I)
+
 OPENING_USER_TURN = "(The call connects. The retailer picks up and says: \"Hello?\")"
 
 
@@ -103,6 +108,7 @@ class Agent:
         self.preferred_language = self.session.language
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "llm_calls": 0}
         self.on_event: Callable[[dict], None] | None = None  # UI hook (M4)
+        self._last_spoken: str | None = None
 
     @property
     def ended(self) -> bool:
@@ -118,7 +124,7 @@ class Agent:
         if template is None:
             # No tools on the greeting: "Hello?" is not an answer to "who am I speaking with".
             return self.respond(OPENING_USER_TURN, allow_tools=False)
-        text = template.format(name=r["Retailer_Name"])
+        text = self._last_spoken = template.format(name=r["Retailer_Name"])
         self.messages += [{"role": "user", "content": OPENING_USER_TURN}, {"role": "assistant", "content": text}]
         self._emit("agent_said", text=text)
         return text
@@ -127,9 +133,15 @@ class Agent:
         """One retailer utterance in, one spoken agent reply out (tools run in between).
         lang: language of the utterance (from STT in voice mode); detected from the text if None."""
         self.messages.append({"role": "user", "content": retailer_text})
+        self.session.last_retailer_text = retailer_text
+        self.session.last_agent_text = self._last_spoken
         self.session.language = lang or language.detect(retailer_text, self.preferred_language, self.session.language)
         # Not stored in history: a per-turn reminder, decided in code, of which language to use.
-        hint = {"role": "system", "content": language.reply_instruction(self.session.language)}
+        note = language.reply_instruction(self.session.language)
+        if COMPLAINT.search(retailer_text) and not any(e["kind"] == "complaint" for e in self.session.events):
+            note += (" The retailer just reported a problem with a past order: call log_complaint now with a "
+                     "short description, apologise, then continue.")
+        hint = {"role": "system", "content": note}
         for round_no in range(config.MAX_TOOL_ROUNDS + 1):
             allow = allow_tools and round_no < config.MAX_TOOL_ROUNDS and not self.ended
             try:
@@ -156,6 +168,7 @@ class Agent:
                 text = clean_speech(reply.content)
                 if language.mismatch(text, self.session.language):
                     text = self._rewrite_in(self.session.language, text)
+                self._last_spoken = text
                 self._emit("agent_said", text=text)
                 if reply.wants_end:
                     self.session.log("auto_end", reason="end_call written in speech")
@@ -170,9 +183,11 @@ class Agent:
     def _rewrite_in(self, lang: str, text: str) -> str:
         """One extra call when the reply came out in the wrong language; keeps the draft if that fails."""
         try:
-            r = self.chat(self.messages + [{"role": "system", "content":
-                          f"Your last reply was not in {lang}. Rewrite it entirely in {lang}, same meaning, same "
-                          f"numbers. {language.reply_instruction(lang)} Output only the rewritten reply."}], None)
+            # A standalone translation task: far more reliable than "rewrite" inside the conversation.
+            r = self.chat([{"role": "system", "content": f"Translate the user's text into {lang} for a phone "
+                            f"call. Keep every number, price, product and brand name exactly. "
+                            f"{language.reply_instruction(lang).split('. ', 1)[-1]} Output only the translation."},
+                           {"role": "user", "content": text}], None)
         except llm.AllProvidersFailed:
             return text
         self._track(r)

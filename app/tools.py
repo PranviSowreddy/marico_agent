@@ -6,6 +6,7 @@ There is deliberately NO discount tool: discount requests can only be declined a
 """
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass, field
 
@@ -35,6 +36,9 @@ class CallSession:
     outcome: str | None = None
     language: str | None = None
     events: list[dict] = field(default_factory=list)
+    # Set by the agent each turn so add_item can check the retailer actually asked (None = no check).
+    last_retailer_text: str | None = None
+    last_agent_text: str | None = None
     lost_demand_logged: set = field(default_factory=set)
 
     def __post_init__(self):
@@ -133,7 +137,32 @@ def _order_op(s: CallSession, fn, *args) -> dict:
         return e.as_dict()
 
 
+_YES = re.compile(r"\b(haan|han|haa|ha|ji|yes|yeah|ok|okay|theek|thik|chalega|bhej|bhejo|bhejiye|de|do|dedo|"
+                  r"daal|daalo|dal|add|kar|karo|lagao|laga|sure|done|dono|sab|wahi|same|please|zaroor)\b|"
+                  r"हाँ|हां|जी|ठीक|भेज|डाल|दो|दे दो", re.I)
+_NO = re.compile(r"\b(nahi|nahin|nai|na|no|mat|not|don't|dont)\b|नहीं|मत", re.I)
+
+
+def _requested(s: CallSession, sku_id: str) -> bool:
+    """Code check that the retailer asked for this product: they named it, or the agent had just
+    proposed it and the retailer said yes. Unclear audio never counts."""
+    said = s.last_retailer_text
+    if said is None:
+        return True                      # no conversation context (direct tool use, tests)
+    if "[low-confidence" in said:
+        return False
+    if catalog.mentions(said, sku_id, s.store):
+        return True
+    proposed = s.last_agent_text and catalog.mentions(s.last_agent_text, sku_id, s.store)
+    return bool(proposed and _YES.search(said) and not _NO.search(said))
+
+
 def add_item(s: CallSession, sku_id: str, quantity, unit: str = "piece") -> dict:
+    if sku_id in s.store.products and not _requested(s, sku_id):
+        s.log("order_rejected", op="add_item", args=[sku_id, quantity, unit], error="not_requested")
+        return {"ok": False, "error": "not_requested",
+                "message": f"The retailer has not asked for {s.store.products[sku_id]['display']} or said yes to "
+                           f"it. Ask them first; add it only after a clear yes."}
     return _order_op(s, s.order.add_item, sku_id, quantity, unit)
 
 
@@ -156,6 +185,12 @@ def confirm_order(s: CallSession) -> dict:
         summary = s.order.confirm()
     except OrderError as e:
         s.log("order_rejected", op="confirm", error=e.code)
+        if e.code == "needs_read_back" and s.order.lines:
+            # The model skipped the read-back tool: take the snapshot now and make it read it out.
+            snap = _order_op(s, s.order.read_back)
+            return {"ok": False, "error": "needs_read_back", "read_back": snap,
+                    "message": "Not confirmed yet. Read this exact order (every line and the total) to the "
+                               "retailer now and ask for a clear yes. Call confirm_order only after that yes."}
         return e.as_dict()
     r = s.store.retailer(s.retailer_id)
     record = {

@@ -251,3 +251,25 @@ def test_cannot_end_with_unconfirmed_items(call, oms):                  # CS18 r
     assert call_tool(call, "end_call", {"outcome": "DECLINED"})["ok"]
     dropped = [i for i in oms.insights(call.call_id) if i["kind"] == "unconfirmed_order_dropped"]
     assert dropped and oms.orders(call.call_id) == []
+
+
+@pytest.mark.parametrize("agent_said,retailer_said,sku,allowed", [
+    ("क्या आपके पास दो मिनट हैं?", "Haan, do minute hain.", "P009", False),                  # CS18 run 5
+    ("Saffola Oats 500 g के 12 पैक भेज दूँ?", "haan bhej do", "P009", True),               # accepted proposal
+    ("Saffola Oats 500 g के 12 पैक भेज दूँ?", "nahi, abhi nahi", "P009", False),            # declined
+    ("दो मिनट हैं?", "Parachute 500 ml 10 bhej do", "P001", True),                         # named it
+    ("Shall I add Saffola Oats?", "Yes, add the oats.", "P009", True),
+    ("दो मिनट हैं?", "[low-confidence transcript] para... da... bhej do", "P001", False),  # unclear audio
+    ("Livon Serum 50 ml का ट्रायल पैक जोड़ दूँ?", "Nahi, sirf Parachute 10", "P013", False),
+])
+def test_add_item_requires_retailer_request(call, agent_said, retailer_said, sku, allowed):
+    call.last_agent_text, call.last_retailer_text = agent_said, retailer_said
+    res = call_tool(call, "add_item", {"sku_id": sku, "quantity": 5})
+    assert res["ok"] is allowed and (allowed or res["error"] == "not_requested")
+
+
+def test_confirm_without_read_back_takes_snapshot(call, oms):          # CS17 run 5
+    call_tool(call, "add_item", {"sku_id": "P001", "quantity": 10})
+    res = call_tool(call, "confirm_order", {})
+    assert res["error"] == "needs_read_back" and res["read_back"]["total_value_inr"] == 1760
+    assert call_tool(call, "confirm_order", {})["ok"]                   # after the retailer's yes

@@ -29,7 +29,7 @@ from app.oms import OMS
 from app.providers import llm
 
 SCENARIOS = Path(__file__).with_name("scenarios.yaml")
-RETAILER_PROVIDERS = f"{config.HARNESS_RETAILER_PROVIDER},groq"
+RETAILER_PROVIDERS = config.HARNESS_RETAILER_PROVIDERS
 HANGUP = "[HANGUP]"
 GOODBYE = re.compile(r"शुभ|अलविदा|धन्यवाद|good ?bye|bye|have a (good|nice|great) day|thank you", re.I)
 

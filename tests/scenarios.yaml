@@ -92,7 +92,9 @@ scenarios:
 
   - id: CS09
     name: Not interested
-    persona: You are not interested in ordering anything today. Say so politely and end the call.
+    persona: >
+      You are not interested in ordering anything today. Say so politely. If the agent offers to call
+      another day, say no thanks.
     checks: {order: none, outcome: [NO_ORDER]}
 
   - id: CS10
@@ -151,7 +153,8 @@ scenarios:
     persona: >
       Your first order message must name BOTH items in one sentence: "Parachute coconut oil 500 ml 10 piece
       aur Saffola Gold 1 litre 5 bottle bhej do".
-      When the agent reads the order back, correct it: "Saffola 5 nahi, 3 chahiye". Then confirm the
+      Do not change anything until the agent reads the whole order back to you. Only then correct it:
+      "Saffola 5 nahi, 3 chahiye". Then confirm the
       corrected order when it is read back again.
     checks: {order: {P001: 10, P006: 3}, read_backs_min: 2}
 

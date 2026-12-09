@@ -48,9 +48,12 @@ LLM_PROVIDERS = [
      "extra_body": {"reasoning_effort": "low"}},
     {"name": "gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
      "key_env": "GEMINI_API_KEY", "model": "gemini-3.5-flash-lite", "extra_body": {}},
+    {"name": "gemini_flash", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+     "key_env": "GEMINI_API_KEY", "model": "gemini-3.5-flash", "extra_body": {}},
 ]
-# The simulated retailer in the scenario harness (M3) uses the free Gemini key.
-HARNESS_RETAILER_PROVIDER = "gemini"
+# The simulated retailer in the scenario harness (M3) uses the free Gemini key. Full Flash follows
+# the retailer scripts better than Flash Lite (Lite went off-script in ~3 of 22 calls per run).
+HARNESS_RETAILER_PROVIDERS = "gemini_flash,gemini,groq"
 
 LLM_TIMEOUT_S = 30
 LLM_TEMPERATURE = 0.3
