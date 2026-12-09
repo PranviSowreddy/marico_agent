@@ -321,7 +321,7 @@ def test_didnt_hear_is_instant_and_in_current_language(oms):
 def test_ambiguous_first_answer_does_not_lock_owner_out(oms):
     # The model wrongly calls verify_identity(false) on "Saffola Gold 5 liter"; code refuses.
     chat = scripted([call("verify_identity", confirmed=False)],
-                    "Sorry ji, am I speaking with the owner of Friends Provisions?")
+                    "माफ़ कीजिए जी, Friends Provisions ही है ना?")
     a = Agent("R003", oms, chat=chat)
     a.opening()
     a.respond("Saffola Gold 5 liter")
@@ -331,3 +331,34 @@ def test_ambiguous_first_answer_does_not_lock_owner_out(oms):
 def test_english_with_the_is_english():
     from app.language import detect
     assert detect("No, sir. Just the 20 bottles. No, sir. Just the 20 Parachute 500 ml.", "Hindi", "English") == "English"
+
+
+@pytest.mark.parametrize("text,current,expected", [
+    ("ok", "Hindi", "Hindi"), ("yes", "Hindi", "Hindi"),                      # short: never switch
+    ("Can you talk in English?", "Hindi", "English"),                         # explicit request
+    ("No, sir. Just the 20 Parachute 500 ml, nothing else.", "Hindi", "English"),   # clear full sentence
+    ("Saffola Gold 1 liter", "Hindi", "Hindi"),                               # product words only
+    ("Hindi mein baat karo", "English", "Hindi"),
+    ("हाँ ठीक है, भेज दो", "English", "Hindi"),
+])
+def test_reply_language_switches_only_on_clear_signal(text, current, expected):
+    from app.language import reply_language
+    assert reply_language(text, current, "Hindi") == expected
+
+
+def test_human_request_always_escalates(oms):
+    a = Agent("R003", oms, chat=scripted("ज़रूर जी, हमारे sales representative आपको call करेंगे।"))
+    a.respond("mujhe kisi insaan se baat karni hai")
+    assert [t["kind"] for t in oms.tasks(a.session.call_id)] == ["escalation"]
+
+
+def test_misheard_brand_hint_reaches_llm(oms):
+    chat = scripted("क्या आपका मतलब Saffola से है?")
+    a = Agent("R003", oms, chat=chat)
+    a.respond("mujhe safe oil chahiye")
+    assert "Saffola" in chat.seen[0]["messages"][-1]["content"]
+
+
+def test_greeting_is_warm_and_checks_shop(oms):
+    text = Agent("R003", oms, chat=scripted()).opening()
+    assert "AI" in text and "Friends Provisions" in text and "कैसे हैं" in text

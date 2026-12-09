@@ -44,3 +44,10 @@ def test_sentence_split():
     assert split_sentences("नमस्ते जी, मैं Asha हूँ। मैं आपका ऑर्डर लेने के लिए कॉल कर रही हूँ।") == \
         ["नमस्ते जी, मैं Asha हूँ। मैं आपका ऑर्डर लेने के लिए कॉल कर रही हूँ।"]   # short first part merged
     assert len(split_sentences("Your order is Parachute 500 ml, 10 pieces, total 1,760 rupees. Shall I confirm this order now?")) == 2
+
+
+def test_sarvam_fixed_to_call_language_codemix():
+    from app.providers.stt import _sarvam_params, _script_language
+    assert _sarvam_params("Hindi") == {"model": "saarika:v2.5", "language_code": "hi-IN", "mode": "codemix"}
+    assert _sarvam_params("English")["language_code"] == "en-IN"
+    assert _script_language("हाँ कर दो") == "Hindi" and _script_language("Can you talk in English?") == "English"

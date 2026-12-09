@@ -186,11 +186,13 @@ function handle(m) {
   else if (m.type === "cost") renderCost(m.cost);
   else if (m.type === "ended") { renderEnd(m); setCallUI(false); }
   else if (m.type === "error") sys(m.message, true);
+  else if (m.type === "ignored") { const d = document.createElement("div"); d.className = "sys"; d.textContent = `(${m.reason} audio ignored)`;
+    $("chat").appendChild(d); $("chat").scrollTop = 1e9; afterAgentTurn(); }
 }
 
 // ------------------------------------------------------------------ panel renderers
 function renderCard(c) {
-  const rec = (c.recommended || []).map(r => `<tr><td>${esc(r.name)}</td><td class="n">${r.last_order_units}</td><td class="n">${r.suggest_units}</td><td class="n">${r.distributor_stock_units}</td></tr>`).join("");
+  const rec = (c.recommended || []).map(r => `<tr><td>${esc(r.name)}</td><td class="n">${r.last_order_units}</td><td class="n">${r.distributor_stock_units}</td></tr>`).join("");
   const oos = (c.due_but_out_of_stock || []).map(r => esc(r.name)).join(", ");
   $("cardBox").className = "";
   $("cardBox").innerHTML = `<div class="kv">
@@ -199,7 +201,7 @@ function renderCard(c) {
       <div>Segment</div><div>${esc(c.segment)} · ${esc(c.outlet_type)} · cycle ${c.purchase_cycle_days} days · typical ${rupees(c.typical_order_value_inr)}</div>
       <div>Cross-sell</div><div>${c.cross_sell ? esc(c.cross_sell.name) + " ×" + c.cross_sell.suggested_qty : "none"}</div>
       ${oos ? `<div>Due, out of stock</div><div>${oos}</div>` : ""}</div>
-    <table style="margin-top:8px"><thead><tr><th>Recommended (most overdue)</th><th class="n">Last</th><th class="n">Suggest</th><th class="n">Stock</th></tr></thead><tbody>${rec}</tbody></table>
+    <table style="margin-top:8px"><thead><tr><th>Recommended (most overdue)</th><th class="n">Last order</th><th class="n">Stock</th></tr></thead><tbody>${rec}</tbody></table>
     <div class="muted" style="margin-top:6px;font-size:12px">The agent sees this only after the retailer confirms who they are.</div>`;
 }
 function renderOrder(o) {

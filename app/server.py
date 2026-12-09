@@ -98,7 +98,8 @@ class Call:
 
     def heard_audio(self, audio: bytes, mime: str, seconds: float, voice: bool) -> None:
         try:
-            t = stt.transcribe(audio, "speech.wav" if "wav" in mime else "speech.webm", mime, seconds)
+            t = stt.transcribe(audio, "speech.wav" if "wav" in mime else "speech.webm", mime, seconds,
+                               self.agent.preferred_language if self.agent else "Hindi")
         except stt.STTFailed as e:
             self.push({"type": "error", "message": f"Speech recognition failed: {e}"})
             return
@@ -107,12 +108,14 @@ class Call:
                    "low_confidence": t.low_confidence, "provider": t.provider, "latency_s": t.latency_s})
         if not self.agent or self.agent.ended:
             return
-        lang = "Hindi" if t.language == "Marathi" else t.language      # same script; Sarvam mixes them up
-        if not t.text.strip() or t.low_confidence or lang not in config.ALLOWED_LANGUAGES:
-            # silence, mumbling, or a language we don't support: instant "couldn't understand", no LLM
-            self.say(self.agent.didnt_hear(), voice, {"stt_s": t.latency_s})
+        if not t.text.strip() or t.low_confidence:
+            # Hands-free mode picks up noise: ignore silently and keep listening (no reply, no LLM).
+            self.agent.session.log("ignored_audio", text=t.text, confidence=t.confidence)
+            self.push({"type": "ignored", "reason": "empty" if not t.text.strip() else "low confidence"})
             return
-        self.respond(t.text, voice, {"stt_s": t.latency_s}, lang)
+        # The reply language is decided by the agent from the words (clear sentence / explicit request),
+        # never from the STT tag.
+        self.respond(t.text, voice, {"stt_s": t.latency_s})
 
     def respond(self, text: str, voice: bool, timing: dict, lang: str | None = None) -> None:
         if not self.agent or self.agent.ended:
@@ -149,6 +152,8 @@ class Call:
                 self.cost.tts_chars += sp.characters
                 if i == 0:
                     timing["tts_first_s"] = round(time.monotonic() - t0, 2)
+                    self.agent.session.log("tts_first_audio", seconds=timing["tts_first_s"], provider=sp.provider,
+                                           parts=len(parts))
                 self.push({"type": "audio", "index": i, "of": len(parts), "audio_b64": base64.b64encode(sp.audio).decode(),
                            "mime": sp.mime, "provider": sp.provider, "first_audio_s": timing.get("tts_first_s")})
 

@@ -194,7 +194,7 @@ def context_card(retailer_id: str, verified: bool, store: Store | None = None) -
         "recommended": [{"sku_id": s["sku_id"], "name": s["name"],
                          "last_order_units": s["last_qty"], "order_before_last_units": s["previous_qty"],
                          "days_since_last_order": s["days_since_last_order"],
-                         "suggest_units": s["suggested_qty"], "distributor_stock_units": s["available_units"],
+                         "distributor_stock_units": s["available_units"],
                          "stock_status": s["stock_status"], "price_per_unit_inr": s["unit_price_inr"]}
                         for s in rec["recommended"]],
         "due_but_out_of_stock": [{"sku_id": s["sku_id"], "name": s["name"], "alternatives": s["alternatives"]}

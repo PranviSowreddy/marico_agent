@@ -327,3 +327,32 @@ def test_pack_size_is_not_a_quantity(call, retailer_said, agent_said, qty, allow
     sku = "P001" if "Parachute" in retailer_said else "P006"
     res = call_tool(call, "add_item", {"sku_id": sku, "quantity": qty})
     assert (res.get("error") != "quantity_is_pack_size") is allowed
+
+
+GREETING = "नमस्ते जी! मैं Asha हूँ, Marico की AI sales assistant। Friends Provisions से बात हो रही है ना? आप कैसे हैं?"
+
+
+@pytest.mark.parametrize("heard,ok", [
+    ("Hello", False),                                    # voice test 9 Dec: history disclosed after "Hello"
+    ("Hello ji, kaun?", False),
+    ("haan ji, main theek hoon", True),
+    ("Yes, this is Ramesh, the owner.", True),
+    ("जी हाँ, बोलिए", True),
+    ("Friends Provisions, boliye", True),                # said the shop name
+    ("Saffola Gold 5 liter", False),                     # ordering is not confirming the shop
+])
+def test_history_needs_shop_confirmation(oms, heard, ok):
+    s = start_call("R003", oms)
+    s.last_agent_text, s.last_retailer_text = GREETING, heard
+    res = call_tool(s, "verify_identity", {"confirmed": True})
+    assert res["ok"] is ok and ("context" in res) is ok
+    assert ok or res["error"] == "shop_not_confirmed"
+
+
+@pytest.mark.parametrize("query,status,first", [
+    ("safe oil", "did_you_mean", "P006"), ("Safal Awards 1 kg", "did_you_mean", "P010"),
+    ("parasoot 500", "did_you_mean", "P001"), ("Masala Oats 20 wala", "exact", "P011"),
+])
+def test_misheard_brand_gets_did_you_mean(query, status, first):
+    r = search(query, "R003")
+    assert r.status == status and r.candidates[0].sku_id == first

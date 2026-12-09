@@ -80,7 +80,7 @@ class Candidate:
 
 @dataclass
 class SearchResult:
-    status: str                       # exact | ambiguous | needs_pack_choice | not_found
+    status: str                       # exact | ambiguous | needs_pack_choice | did_you_mean | not_found
     query: str
     candidates: list[Candidate] = field(default_factory=list)
     likely: str | None = None         # SKU this retailer usually buys, if exactly one
@@ -165,7 +165,62 @@ def _keyword_hits(tokens: list[str]) -> list[list[str]]:
     return hits
 
 
+_FILLER = {"wala", "wali", "waala", "bhej", "bhejo", "dena", "chahiye", "piece", "pieces", "bottle", "litre",
+           "liter", "packet", "pack", "dabba", "aur", "bhi", "haan", "nahi", "please", "send", "want", "need"}
+
+
+def _near_brand(tokens: list[str]) -> tuple[str, str] | None:
+    """A word that is probably a misheard brand ("safe"/"safal" -> Saffola, "parasoot" -> Parachute):
+    same first three letters, or similarity >= 0.5. Only used when no brand was recognised."""
+    best = None
+    for tok in tokens:
+        if len(tok) < 4 or tok in KEYWORDS or tok in _FILLER:
+            continue
+        for key, brand in BRANDS.items():
+            r = difflib.SequenceMatcher(None, tok, key).ratio()
+            if tok[:3] == key[:3] or r >= 0.6:
+                if best is None or r > best[2]:
+                    best = (tok, brand, r)
+    return (best[0], best[1]) if best else None
+
+
+def near_misses(text: str, store: Store | None = None) -> str:
+    """Per-turn hint for the agent when the retailer probably said a brand that STT misheard."""
+    tokens = normalise(text or "").split()
+    if _detect_brands(tokens):
+        return ""
+    hit = _near_brand(tokens)
+    if not hit:
+        return ""
+    heard, brand = hit
+    return (f"The retailer said '{heard}', which may be a misheard '{brand}'. Do not assume: call search_products "
+            f"and ask them to confirm, e.g. 'क्या आपका मतलब {brand} से है?'.")
+
+
 def search(query: str, retailer_id: str | None = None, store: Store | None = None) -> SearchResult:
+    """Search; if no brand was recognised but a word looks like a misheard brand, search for that brand
+    instead and return status did_you_mean, so the agent confirms rather than guesses."""
+    res = _search(query, retailer_id, store)
+    tokens = normalise(query).split()
+    if res.status == "exact" or _detect_brands(tokens):
+        return res
+    hit = _near_brand(tokens)
+    if not hit:
+        return res
+    heard, brand = hit
+    fixed = " ".join(brand.lower().replace(" ", "") if t == heard else t for t in tokens)
+    alt = _search(fixed, retailer_id, store)
+    if alt.status == "not_found":
+        return res
+    names = ", ".join(f"{c.name} {c.pack_size}" for c in alt.candidates[:3])
+    alt.status = "did_you_mean"
+    alt.query = query
+    alt.message = (f"Not sure: heard '{heard}'. Ask if they mean {brand} (closest: {names}). Add nothing until "
+                   f"they confirm the product.")
+    return alt
+
+
+def _search(query: str, retailer_id: str | None = None, store: Store | None = None) -> SearchResult:
     store = store or get_store()
     q = normalise(query)
     tokens = q.split()

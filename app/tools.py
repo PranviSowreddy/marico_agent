@@ -76,11 +76,34 @@ NOT_RETAILER = re.compile(
     r"गलत नंबर|ग़लत नंबर|मालिक नहीं|नहीं हैं|यह .*नहीं|पापा|भाई|बेटा", re.I)
 
 
+_ID_YES = re.compile(r"\b(haan|han|haa|haanji|yes|yeah|yep|sahi|bilkul|correct|right|ji haan|ji ha|ha ji|"
+                     r"bol raha|bol rahi|bol rahe|main hi|hum hi|speaking)\b|हाँ|हां|हा जी|जी हाँ|सही|बिल्कुल|"
+                     r"बोल रहा|बोल रही|मैं ही|हम ही|^\s*(जी|ji)\W*$", re.I)
+
+
+def _shop_confirmed(s: CallSession) -> bool:
+    """Code check before any history is shown: the retailer said yes to the shop question, or
+    said the shop's name. "Hello" alone is not a confirmation."""
+    said = s.last_retailer_text or ""
+    name = s.store.retailer(s.retailer_id)["Retailer_Name"].lower()
+    words = [w for w in re.findall(r"[a-z]+", name) if len(w) > 2 and w not in ("store", "stores", "the", "and")]
+    if words and all(w in said.lower() for w in words):
+        return True
+    asked = name.split()[0] in (s.last_agent_text or "").lower()
+    return bool(asked and _ID_YES.search(said) and not _NO.search(said))
+
+
 def verify_identity(s: CallSession, confirmed: bool) -> dict:
     if s.outcome == "WRONG_PERSON":
         # Privacy first: once someone said they are not the retailer, the call cannot be unlocked.
         return {"ok": False, "error": "identity_declined",
                 "message": "This person already said they are not the retailer. Share nothing and end the call."}
+    if confirmed and s.last_retailer_text is not None and not _shop_confirmed(s):
+        s.log("identity_unconfirmed", heard=s.last_retailer_text)
+        name = s.store.retailer(s.retailer_id)["Retailer_Name"]
+        return {"ok": False, "error": "shop_not_confirmed",
+                "message": f"They have not confirmed this is {name}. Do not mention any history yet. Ask once, "
+                           f"gently: \"{name} ही है ना?\" (or in English: \"Is this {name}?\")."}
     if not confirmed and s.last_retailer_text is not None and not NOT_RETAILER.search(s.last_retailer_text):
         # Locking a real owner out on an ambiguous answer is worse than asking once more.
         s.log("identity_unclear", heard=s.last_retailer_text)

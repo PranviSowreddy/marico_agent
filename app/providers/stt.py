@@ -47,19 +47,38 @@ def _key(name: str) -> str:
     return (os.getenv(name) or "").strip().strip('"').strip("'")
 
 
-def _sarvam(audio: bytes, filename: str, mime: str) -> tuple[str, str | None, float | None]:
+def _script_language(text: str) -> str | None:
+    """Language from the transcript's script (Devanagari -> Hindi, Latin -> English). The STT tag is not
+    trusted: in auto mode it labelled Hindi as Kannada/Bengali."""
+    import re
+    dev = len(re.findall(r"[\u0900-\u097F]", text))
+    lat = len(re.findall(r"[A-Za-z]", text))
+    return None if not dev + lat else ("Hindi" if dev >= lat else "English")
+
+
+def _sarvam(audio: bytes, filename: str, mime: str, call_language: str = "Hindi") -> tuple[str, str | None, float | None]:
     key = _key("SARVAM_API_KEY")
     if not key:
         raise STTFailed("no SARVAM_API_KEY")
     r = httpx.post("https://api.sarvam.ai/speech-to-text", headers={"api-subscription-key": key}, timeout=30,
                    files={"file": (filename, audio, mime)},
-                   data={"model": config.SARVAM_STT_MODEL, "language_code": "unknown"})
+                   data=_sarvam_params(call_language))
     r.raise_for_status()
     d = r.json()
-    return d.get("transcript", ""), name_for(d.get("language_code")), d.get("language_probability")
+    text = d.get("transcript", "")
+    return text, _script_language(text), d.get("language_probability")
 
 
-def _whisper(audio: bytes, filename: str, mime: str) -> tuple[str, str | None, float | None]:
+def _sarvam_params(call_language: str) -> dict:
+    """Fixed to the call's language; Hindi calls use code-mixed mode, which writes Hindi in Devanagari and
+    English in English (tested 9 Dec), so the output can only be Hindi or English."""
+    from app.providers.speech_lang import CODES
+    if call_language == "Hindi":
+        return {"model": config.SARVAM_STT_MODEL, "language_code": "hi-IN", "mode": "codemix"}
+    return {"model": config.SARVAM_STT_MODEL, "language_code": CODES.get(call_language, "en-IN")}
+
+
+def _whisper(audio: bytes, filename: str, mime: str, call_language: str = "Hindi") -> tuple[str, str | None, float | None]:
     key = _key("GROQ_API_KEY")
     if not key:
         raise STTFailed("no GROQ_API_KEY")
@@ -69,19 +88,22 @@ def _whisper(audio: bytes, filename: str, mime: str) -> tuple[str, str | None, f
     segs = getattr(r, "segments", None) or []
     lps = [s["avg_logprob"] if isinstance(s, dict) else s.avg_logprob for s in segs]
     conf = math.exp(sum(lps) / len(lps)) if lps else None
-    return r.text.strip(), name_for(getattr(r, "language", None)), conf
+    lang = name_for(getattr(r, "language", None))
+    if lang not in ("Hindi", "English"):   # Whisper guessed another language: treat as unclear
+        conf = 0.0
+    return r.text.strip(), _script_language(r.text) or lang, conf
 
 
 _PROVIDERS = {"sarvam": _sarvam, "groq_whisper": _whisper}
 
 
 def transcribe(audio: bytes, filename: str = "speech.wav", mime: str = "audio/wav",
-               audio_seconds: float = 0.0) -> Transcript:
+               audio_seconds: float = 0.0, call_language: str = "Hindi") -> Transcript:
     errors = []
     for name in config.STT_PROVIDERS:
         t0 = time.monotonic()
         try:
-            text, lang, conf = _PROVIDERS[name](audio, filename, mime)
+            text, lang, conf = _PROVIDERS[name](audio, filename, mime, call_language)
             return Transcript(text, lang, conf, name, round(time.monotonic() - t0, 2), audio_seconds, errors)
         except Exception as e:  # noqa: BLE001 - next provider
             errors.append(f"{name}: {type(e).__name__}: {str(e)[:160]}")

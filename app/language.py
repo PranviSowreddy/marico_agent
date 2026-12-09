@@ -67,6 +67,29 @@ def mismatch(text: str, lang: str) -> bool:
     return False
 
 
+_ASK_ENGLISH = re.compile(r"\b(in english|english (mein|me|main|please)|talk english|speak english|angrezi|"
+                          r"angreji)\b|अंग्रेज़ी|अंग्रेजी|इंग्लिश में", re.I)
+_ASK_HINDI = re.compile(r"\b(in hindi|hindi (mein|me|main|please)|talk hindi|speak hindi)\b|हिंदी में|हिन्दी में", re.I)
+
+
+def reply_language(text: str, current: str, call_language: str) -> str:
+    """Language for the next reply. Switch only on an explicit request or a clear full sentence;
+    short replies ("ok", "haan", "yes") and STT language tags never switch it."""
+    t = text or ""
+    if _ASK_ENGLISH.search(t):
+        return "English"
+    if _ASK_HINDI.search(t):
+        return allowed(call_language)
+    dev_words = len(re.findall(r"[\u0900-\u097F]+", t))
+    latin = re.findall(r"[a-zA-Z]+", t.lower())
+    hits = sum(w in HINGLISH for w in latin)
+    if dev_words >= 3 or (hits >= 2 and dev_words == 0):
+        return allowed(call_language)
+    if dev_words == 0 and len(latin) >= 4 and hits == 0:
+        return "English"
+    return current
+
+
 def reply_instruction(lang: str) -> str:
     extra = " Write it in Devanagari script; keep brand names and pack sizes in English letters." \
         if lang == "Hindi" else ""

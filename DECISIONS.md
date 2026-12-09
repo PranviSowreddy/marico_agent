@@ -27,13 +27,26 @@ Each line: decision, why. Thresholds live in `app/config.py`.
 | 15 | Reasoning effort "low" | Same accuracy as medium on the risky turns (10/10), ~2× faster |
 | 16 | Replies containing tool-call text are rejected; retry once, then next provider | Prevented "order placed" being said when nothing was saved |
 | 17 | Greeting turn has no tools; private context only after `verify_identity` | CS15, privacy by design |
-| 18 | Identity = the right **shop**, not the owner: anyone at the shop who can order counts, and starting to order counts as confirming. Locked only on a clear "wrong shop / wrong number" (code checks the words; an ambiguous answer gets asked again). If the person can't decide, a callback is booked | Privacy (CS15) without blocking real kirana practice (son/staff order); changed 9 Dec after live testing |
+| 18 | Warm greeting checks the shop ("Friends Provisions से बात हो रही है ना? आप कैसे हैं?"). History is unlocked only after a yes to that question or the shop's name (code-checked; "Hello" is not enough). Anyone at the shop can order. Wrong person only on a clear "wrong shop/number" | CS15 privacy; voice tests 9 Dec |
 | 19 | Persona: Asha, female voice, **discloses she is an AI** in the greeting and whenever asked | Consent-based, compliant calling; trust over short-term order value |
 | 20 | Full conversation history every turn | Reliability first in the prototype (cost: see deck notes) |
 | 21 | Hindi in Devanagari, brand names in English | Correct TTS pronunciation |
 | 22 | "Only add what the retailer agreed to" via prompt; read-back + explicit yes is the hard check | Code cannot tell what a "haan" agrees to |
 | 23 | All providers down → agent apologises and asks to repeat; history kept | No crash mid-call |
 | 24 | Speech cleaned (invisible Unicode, markdown, leaked tool text) before it is spoken | gpt-oss emits narrow no-break spaces and markdown |
+
+## Changed after live voice tests (9 Dec)
+| # | Decision | Why |
+|---|---|---|
+| 25 | Asha proposes ONE number for a due product: last order ("पिछली बार 9, इस बार भी 9?"); the retailer decides. No top-ups, no "to keep your stock full". The trend-based quantity still ranks calls and sizes the basket | "Add 7 more" confused testers; non-pushy |
+| 26 | Retailer orders first; due-product suggestions only after "that's all"; each add acknowledged + "और कुछ?" | Let the customer lead |
+| 27 | Hindi + English only. Sarvam STT fixed to the call language (hi-IN, codemix mode: Hindi in Devanagari, English in English); its language tag is ignored | Auto-detect labelled Hindi as Kannada/Bengali |
+| 28 | Reply language switches only on an explicit request or a clear full sentence; short replies never switch | Tag-based switching flip-flopped |
+| 29 | Empty / low-confidence audio in hands-free mode is ignored silently | Background noise triggered "couldn't hear" |
+| 30 | Pack size is not a quantity (code guard): "Saffola Gold 1 liter" never becomes 1 piece | Live test bug |
+| 31 | Misheard brands ("safe oil", "parasoot") get "did you mean Saffola/Parachute?" from search + a per-turn hint; nothing added until confirmed | STT errors on brand names |
+| 32 | A request for a human always creates an escalation task (code), not only when the LLM notices | Reliability (CS10) |
+| 33 | Reply audio is synthesised per sentence in parallel and streamed; first-audio time logged per call | Latency (~1.5 s to first audio) |
 
 ## Deck notes
 - **Data slide:** purchase cycles are short relative to days since last order: 74% of retailer-SKU rows
