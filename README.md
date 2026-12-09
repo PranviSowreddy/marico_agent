@@ -1,70 +1,85 @@
-# Marico AI Telecalling Agent (prototype)
+# Asha: Marico AI telecalling agent (prototype)
 
-An AI sales agent that calls a General Trade retailer, recommends products from their purchase
-history, checks distributor stock, captures and validates an order, reads it back, gets explicit
-confirmation and writes a structured order record.
+Asha is a voice agent that calls a General Trade retailer, confirms it is speaking with the right
+shop, proposes due products from purchase history, checks the distributor's stock, takes and
+validates the order, reads it back, saves it only after an explicit yes, and writes a structured
+order record for the distributor's system. It handles callbacks, complaints, discount requests,
+Do-Not-Call requests and escalation to a person. Asha says she is Marico's AI sales assistant in
+her first sentence.
 
-**Design principle: the LLM talks; code owns the truth.** Prices, stock, units and order state are
-enforced in Python, so the agent cannot oversell, guess units, confirm without a read-back,
-promise discounts, or reveal purchase history before confirming who it is talking to.
+**Design principle: the LLM talks; code owns the truth.** Identity, stock, units, quantities, the
+read-back and the order are enforced in Python. If the model tries something invalid, the tool
+refuses and says why, and the agent asks the retailer instead of guessing.
 
-## Status
-- **M1 (done):** data layer, SKU search, recommendations, order state machine, tools, mock OMS, call queue.
-- **M2 (done):** LLM providers with fallback (OpenRouter → Groq → Gemini), agent loop, text-mode call.
-- **M3 (done):** scenario harness: 22 scenarios, an LLM plays the retailer, final state is checked.
-- **M4 (in progress):** voice web app: Sarvam STT/TTS (Groq Whisper / edge-tts fallback), live panel.
-- M5: latency + extras. M6: deck.
-
-## Setup (Mac)
+## Run it (Mac, about 5 minutes)
 ```bash
 cd marico-agent
 uv venv --python 3.12 .venv && source .venv/bin/activate
 uv pip install -r requirements.txt
-cp .env.example .env              # then paste your keys into .env
-python -m pytest -q               # deterministic tests, no network
-python -m scripts.plan_calls      # today's call queue + data findings
-python -m scripts.cli_call R003   # type a call as the retailer (--provider groq,gemini = free only)
-python -m scripts.spend           # OpenRouter spend so far
-python -m tests.harness           # 22 scenario calls, LLM plays the retailer (~$0.08 OpenRouter)
-uvicorn app.server:app --port 8000   # voice app: open http://localhost:8000 in Chrome
+cp .env.example .env          # add OPENROUTER_API_KEY and SARVAM_API_KEY (GROQ/GEMINI optional fallbacks)
+python -m pytest -q           # 169 tests, no network
+uvicorn app.server:app --port 8000 --reload   # open http://localhost:8000 in Chrome, allow the mic
 ```
+Pick a retailer (R003 Friends Provisions is a good Hindi demo; R001 shows a Do-Not-Call refusal),
+press **Start call** and talk. The right panel shows the retailer card, the live order, every tool
+call (including refusals), the final order JSON and a cost meter. A text box works without a mic.
+
+Other commands:
+```bash
+python -m scripts.plan_calls      # today's call queue with reasons + the data audit
+python -m scripts.cli_call R003   # a typed call in the terminal
+python -m tests.harness           # 22 scenario calls; an LLM plays the retailer (~$0.15 OpenRouter)
+python -m scripts.spend           # OpenRouter spend so far
+LLM_ONLY=openrouter,groq,gemini uvicorn app.server:app --port 8000   # run on gpt-oss instead of Haiku
+```
+
+## Stack
+| Layer | Choice | Fallback |
+|---|---|---|
+| Speech-to-text | Sarvam saarika v2.5, Hindi code-mixed mode | Groq Whisper |
+| Language model | Claude Haiku 5.5 via OpenRouter (default since 9 Dec A/B) | gpt-oss-120b, Groq, Gemini |
+| Text-to-speech | Sarvam bulbul v3 (voice "priya"), streamed per sentence | edge-tts |
+| Voice I/O | Browser mic with voice detection, FastAPI WebSocket | push-to-talk, text box |
+| Data | Excel workbook loaded in memory (`app/data.py`) | swap for a DB/DMS behind the same module |
+| Order record | JSON in SQLite (`app/oms.py`), same payload a DMS API would get | |
 
 ## Code map
 | File | What it does |
 |---|---|
-| `app/config.py` | All business thresholds (due threshold, basket cap, trend band, "today") |
-| `app/data.py` | Loads the workbook; retailer → distributor → stock lookups; data audit |
-| `app/catalog.py` | SKU search: synonyms, Devanagari, STT typos, sizes, "20 wala" prices, total volume, history ranking |
-| `app/recommend.py` | Due-ness, suggested quantities, basket cap, cross-sell, call queue, context card |
+| `app/config.py` | Every business threshold and provider in one place ("today", due threshold, basket cap, capacity) |
+| `app/data.py` | Loads the workbook; retailer → distributor → stock; data audit |
+| `app/catalog.py` | Product search: synonyms, Devanagari, misheard brands ("did you mean"), sizes, "20 wala", total volume |
+| `app/recommend.py` | Due-ness, quantities, basket cap, cross-sell, call queue, context card |
 | `app/order.py` | Order state machine and validation (stock, units, read-back before confirm) |
-| `app/tools.py` | Tools the LLM can call + call session; no discount tool by design |
-| `app/agent.py` | System prompt and the LLM ↔ tool loop for one call |
-| `app/providers/llm.py` | LLM providers with fallback; rejects replies that leak tool calls into text |
-| `app/server.py`, `web/index.html` | Voice web app: WebSocket call loop, live panel, call queue |
-| `app/providers/stt.py`, `tts.py` | Speech: Sarvam first, Groq Whisper / edge-tts fallback; unclear audio flagged |
-| `app/language.py` | Detects the language of each retailer turn; checks replies are in it |
-| `app/metrics.py` | Per-call cost meter |
-| `tests/harness.py` | Scenario harness (LLM retailer, final-state checks) |
-| `app/oms.py` | SQLite mock OMS: orders, callbacks, complaints, escalations, DNC, insights |
-| `tests/test_tools.py` | Unit tests mapped to the call scenarios (CS01-CS19) |
-| `scripts/plan_calls.py` | Today's prioritised call list with reasons → `call_queue.csv` |
+| `app/tools.py` | The 18 tools the LLM can call and their guards; no discount tool by design |
+| `app/agent.py` | System prompt, the LLM ↔ tool loop, code-made replies (read-back, confirmation, clarifications) |
+| `app/language.py` | Reply language: switches only on an explicit request or a clear full sentence |
+| `app/providers/` | LLM, speech-to-text and text-to-speech adapters with fallback |
+| `app/server.py`, `web/index.html` | Voice web app and live panel |
+| `tests/` | Unit tests per rule and per live-test bug; `harness.py` + `scenarios.yaml` for 22 scenario calls |
 
-## Business logic (summary)
-- **When to call:** skip Do-Not-Call; priority = urgency (days since last order ÷ purchase cycle,
-  capped at 2) × value of the recommended basket; the top 30 (`CALLS_PER_DAY`) are called today,
-  the rest later this week, inside each retailer's preferred window.
-- **What to recommend:** the 3 most overdue products (past 1.0 × their purchase cycle) that are in
-  stock at the mapped distributor.
-- **How much:** last order × trend (last ÷ previous, clipped 0.8–1.25), capped by distributor stock.
-  The most overdue product is always at full quantity; extra lines must fit under typical order
-  value × 1.2 ("right-size, not up-size").
-- **Cross-sell:** one per call, after the main order, from `Cross_Sell_Opportunity`, in stock only.
-- **Escalate:** complaints, requests for a human, anything the tools cannot resolve.
-- **Disclosure:** the agent (Asha) says it is Marico's AI sales assistant in its first sentence.
+## Business logic
+- **When to call:** due = days since last order ÷ purchase cycle ≥ 1.0. Priority = how overdue
+  (capped at 2×) × recommended basket value. Top 30 a day (`CALLS_PER_DAY`), the rest later this week,
+  inside the preferred calling window. Do-Not-Call and nothing-due retailers are skipped with a reason.
+- **What:** the 3 most overdue products in stock at the mapped distributor, offered one at a time.
+- **How much:** one number, last order capped by stock ("last time 15, only 13 in stock, shall I send
+  13?"). The retailer decides. The trend-adjusted quantity sizes the basket and ranks calls.
+- **Cross-sell:** once per call, after the order, from the retailer's cross-sell opportunity, in stock
+  only, answered on a later turn; a no is final.
+- **Escalate:** complaints, a request for a person (guaranteed in code), anything the tools can't answer;
+  the ticket carries any pending order and the recent conversation.
 
-See `DECISIONS.md` for every design decision and why.
+Every design decision, with the reason and what changed after live testing: `DECISIONS.md`.
 
 ## Data findings
-Run `python -m scripts.plan_calls` to print them. Highlights: the brief's example retailer R001 is
-Do-Not-Call; README row counts don't match the workbook; "today" is 2026-11-20; no box conversion;
-"10 litre Saffola Gold" is ambiguous; purchase cycles are short relative to days since last order.
+`python -m scripts.plan_calls` prints them: the brief's example retailer R001 is Do-Not-Call; the
+workbook has 200 stock rows and 19 scenarios (README says 100 and 20); "today" is 20 Nov 2026 from
+the data; 74% of retailer-product rows are past their purchase cycle; no box size exists; "10 litre
+Saffola Gold" is ambiguous; 16 product-distributor pairs are out of stock.
+
+## Limitations
+- Browser voice, not a phone line; no barge-in (the mic pauses while Asha speaks).
+- Hindi and English only; other languages are configuration (speech codes, voices, word lists).
+- Stock is a snapshot; nothing is reserved. SQLite resets are fine for a demo.
+- Speech prices in the cost meter are assumptions to verify with Sarvam.
