@@ -361,4 +361,4 @@ def test_misheard_brand_hint_reaches_llm(oms):
 
 def test_greeting_is_warm_and_checks_shop(oms):
     text = Agent("R003", oms, chat=scripted()).opening()
-    assert "AI" in text and "Friends Provisions" in text and "कैसे हैं" in text
+    assert "AI" in text and "Friends Provisions" in text and "कैसे हैं" not in text
