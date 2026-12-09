@@ -54,6 +54,9 @@
   .kv div:nth-child(odd) { color:var(--muted); }
   #queuePanel { padding:14px; }
   .hidden { display:none !important; }
+  .wa { align-self:center; width:340px; background:#e7f6ec; border:1px solid #b7e1c4; border-radius:12px; padding:10px 12px;
+        font-size:13px; white-space:pre-wrap; box-shadow:0 1px 2px rgba(0,0,0,.08); }
+  .wa .wa-h { font-size:11px; color:var(--muted); margin-bottom:4px; }
   #bigStatus { display:flex; align-items:center; justify-content:center; gap:10px; padding:14px; border-radius:10px;
                font-size:20px; font-weight:600; letter-spacing:.02em; background:var(--ret); color:var(--muted); }
   #bigStatus .dot { width:14px; height:14px; border-radius:50%; background:currentColor; }
@@ -79,6 +82,7 @@
     <div class="row">
       <select id="retailer"></select>
       <button class="b primary" id="startBtn">Start call</button>
+      <button class="b" id="missedBtn" title="Simulate: the retailer gave a missed call; Asha calls back">📞 Retailer gave a missed call</button>
       <button class="b danger" id="hangBtn" disabled>Hang up</button>
     </div>
     <div class="row">
@@ -145,7 +149,7 @@ function setStatus(s) { $("bigStatus").className = s; $("bigStatusText").textCon
 function setCallUI(active) {
   if (!active) setStatus("idle");
   callActive = active;
-  $("startBtn").disabled = active; $("hangBtn").disabled = !active; $("retailer").disabled = active;
+  $("startBtn").disabled = active; $("hangBtn").disabled = !active; $("retailer").disabled = active; $("missedBtn").disabled = active;
   $("textIn").disabled = !active; $("sendBtn").disabled = !active; $("mic").disabled = !active;
   if (!active) { stopListening(); $("micState").textContent = ""; }
 }
@@ -224,6 +228,11 @@ function handle(m) {
   else if (m.type === "cost") renderCost(m.cost);
   else if (m.type === "ended") { renderEnd(m); setCallUI(false); }
   else if (m.type === "error") sys(m.message, true);
+  else if (m.type === "whatsapp") {
+    const d = document.createElement("div"); d.className = "wa";
+    d.innerHTML = `<div class="wa-h">WhatsApp preview to retailer · mock, not sent</div>${esc(m.text)}`;
+    $("chat").appendChild(d); $("chat").scrollTop = 1e9;
+  }
   else if (m.type === "ignored") { const d = document.createElement("div"); d.className = "sys"; d.textContent = `(${m.reason} audio ignored)`;
     $("chat").appendChild(d); $("chat").scrollTop = 1e9; afterAgentTurn(); }
 }
@@ -268,16 +277,17 @@ function renderEnd(m) {
 }
 
 // ------------------------------------------------------------------ call control
-async function startCall() {
+async function startCall(reason) {
   await connect();
   $("chat").innerHTML = ""; $("log").innerHTML = ""; $("outcome").innerHTML = "call in progress…"; $("outcome").className = "muted";
   renderOrder({ lines: [], state: "-" }); $("costBox").innerHTML = "-";
   setCallUI(true);
   if ($("voice").checked) await initMic().catch(e => sys("Microphone unavailable: " + e.message + " (use the text box)", true));
   setStatus("thinking");
-  send({ type: "start", retailer_id: $("retailer").value });
+  send({ type: "start", retailer_id: $("retailer").value, reason: reason || "scheduled" });
 }
-$("startBtn").onclick = startCall;
+$("startBtn").onclick = () => startCall("scheduled");
+$("missedBtn").onclick = () => startCall("missed_call");
 $("hangBtn").onclick = () => { send({ type: "hangup" }); stopListening(); };
 $("textForm").onsubmit = e => {
   e.preventDefault(); const t = $("textIn").value.trim(); if (!t) return;

@@ -150,19 +150,32 @@ REPEAT_LINE = {
     "English": "Sorry, I couldn't understand that. Could you please say it again?",
 }
 
+# Callback after the retailer gave a missed call: they reached out first.
+MISSED_CALL_GREETINGS = {
+    "Hindi": "नमस्ते जी! आपकी मिस्ड कॉल आई थी। मैं Asha हूँ, Marico की AI sales assistant। {name} से बात हो रही है ना?",
+    "English": "Hello! We got your missed call. This is Asha, Marico's AI sales assistant. Am I speaking with {name}?",
+}
+MISSED_CALL_NOTE = ("\nTHIS CALL: a callback to the retailer's missed call (they reached out first). After the shop check, "
+                    "skip the permission question and ask what they need today (\"बताइए जी, आज क्या चाहिए?\" / \"How can "
+                    "I help you today?\"); offer due products after their own items.")
+
 OPENING_USER_TURN = "(The call connects. The retailer picks up and says: \"Hello?\")"
 
 
 class Agent:
     def __init__(self, retailer_id: str, oms: OMS | None = None,
-                 chat: Callable[..., llm.LLMReply] = llm.chat, store: Store | None = None):
-        # raises CallBlocked for DNC
+                 chat: Callable[..., llm.LLMReply] = llm.chat, store: Store | None = None,
+                 reason: str = "scheduled"):
+        # raises CallBlocked for DNC (a missed call does not override Do-Not-Call)
         self.session = tools.start_call(retailer_id, oms or OMS(), store)
+        self.reason = reason
+        self.session.log("call_reason", reason=reason)
         self.chat = chat
         card = recommend.context_card(retailer_id, False, self.session.store)  # public part only
         self.messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT.format(
             retailer_name=card["retailer_name"], language=card["preferred_language"],
-            public_card=json.dumps(card, ensure_ascii=False))}]
+            public_card=json.dumps(card, ensure_ascii=False))
+            + (MISSED_CALL_NOTE if reason == "missed_call" else "")}]
         self.session.language = language.allowed(self.session.language)   # Hindi or English only
         self.preferred_language = self.session.language
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "llm_calls": 0, "llm_usd": 0.0, "models": {}}
@@ -179,7 +192,7 @@ class Agent:
 
     def opening(self) -> str:
         r = self.session.store.retailer(self.session.retailer_id)
-        template = GREETINGS.get(self.session.language)
+        template = (MISSED_CALL_GREETINGS if self.reason == "missed_call" else GREETINGS).get(self.session.language)
         if template is None:
             # No tools on the greeting: "Hello?" is not an answer to "who am I speaking with".
             return self.respond(OPENING_USER_TURN, allow_tools=False, lang=self.session.language)

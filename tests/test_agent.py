@@ -487,3 +487,16 @@ def test_insisting_on_more_than_stock_is_not_a_decline(oms):          # voice te
     a2._last_spoken = "पिछली बार आपने Saffola Oats 1 kg के 7 लिए थे, इस बार भी 7 भेज दूँ?"
     a2.respond("Nahi, abhi nahi")
     assert "P010" in a2.session.declined                              # a real no still counts
+
+
+def test_missed_call_callback_greeting_and_flow(oms):                   # feature 2
+    a = Agent("R003", oms, chat=scripted(), reason="missed_call")
+    text = a.opening()
+    assert "मिस्ड कॉल" in text and "Friends Provisions" in text and "AI" in text
+    assert "missed call" in a.messages[0]["content"]
+
+
+def test_missed_call_still_respects_do_not_call(oms):
+    from app.tools import CallBlocked
+    with pytest.raises(CallBlocked):
+        Agent("R001", oms, chat=scripted(), reason="missed_call")

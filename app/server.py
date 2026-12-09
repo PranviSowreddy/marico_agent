@@ -99,9 +99,9 @@ class Call:
                        "errors": ev["errors"]})
 
     # --------------------------------------------------------------- turn handlers (worker thread)
-    def start(self, retailer_id: str, voice: bool) -> None:
+    def start(self, retailer_id: str, voice: bool, reason: str = "scheduled") -> None:
         try:
-            self.agent = Agent(retailer_id, oms)
+            self.agent = Agent(retailer_id, oms, reason=reason)
         except CallBlocked as e:
             self.push({"type": "blocked", "message": str(e)})
             return
@@ -150,6 +150,7 @@ class Call:
         if parts:
             self.speak_parts(parts, a.session.language, timing)
         self.push({"type": "order", "order": a.session.order.summary()})
+        self.push_whatsapp()
         self.push_cost()
         if a.ended:
             self.push_end()
@@ -173,6 +174,16 @@ class Call:
                                            parts=len(parts))
                 self.push({"type": "audio", "index": i, "of": len(parts), "audio_b64": base64.b64encode(sp.audio).decode(),
                            "mime": sp.mime, "provider": sp.provider, "first_audio_s": timing.get("tts_first_s")})
+
+    def push_whatsapp(self) -> None:
+        """After confirmation: the mock WhatsApp message (from the outbox record), shown once."""
+        s = self.agent.session
+        if not s.order_id or getattr(self, "_wa_sent", False):
+            return
+        msgs = [t for t in oms.tasks(s.call_id) if t["kind"] == "whatsapp_confirmation"]
+        if msgs:
+            self._wa_sent = True
+            self.push({"type": "whatsapp", "text": msgs[-1]["text"], "order_id": s.order_id})
 
     def hangup(self) -> None:
         if self.agent and not self.agent.ended:
@@ -201,7 +212,7 @@ async def ws_call(ws: WebSocket):
             m = json.loads(await ws.receive_text())
             voice = bool(m.get("voice", True))
             if m["type"] == "start":
-                await asyncio.to_thread(call.start, m["retailer_id"], voice)
+                await asyncio.to_thread(call.start, m["retailer_id"], voice, m.get("reason", "scheduled"))
             elif m["type"] == "audio":
                 await asyncio.to_thread(call.heard_audio, base64.b64decode(m["b64"]), m.get("mime", "audio/wav"),
                                         float(m.get("seconds", 0)), voice)

@@ -10,7 +10,7 @@ import re
 import uuid
 from dataclasses import dataclass, field
 
-from app import catalog, recommend
+from app import catalog, config, recommend
 from app.data import Store, get_store
 from app.oms import OMS
 from app.order import Order, OrderError
@@ -358,6 +358,23 @@ def spoken_confirmation(s: CallSession, language: str) -> str:
     return f"Your order is confirmed: {items}. Total {_inr(summ['total_value_inr'])} rupees. Thank you!"
 
 
+def whatsapp_confirmation(record: dict, language: str) -> str:
+    """Mock WhatsApp message to the retailer after confirmation (not sent): from the saved record only."""
+    lines = [f"• {ln['product']} {ln['pack_size']} × {ln['quantity_units']} = ₹{_inr(ln['line_value_inr'])}"
+             for ln in record["lines"]]
+    if language == "Hindi":
+        head = ["✅ Marico ऑर्डर कन्फ़र्म", f"{record['retailer_name']} ({record['retailer_id']})",
+                f"ऑर्डर नंबर: {record['order_id']}"]
+        tail = [f"कुल: ₹{_inr(record['total_value_inr'])}", f"डिस्ट्रीब्यूटर: {record['distributor_id']}",
+                "ऑर्डर बदलने के लिए EDIT लिखकर भेजें।"]
+    else:
+        head = ["✅ Marico order confirmed", f"{record['retailer_name']} ({record['retailer_id']})",
+                f"Order ID: {record['order_id']}"]
+        tail = [f"Total: ₹{_inr(record['total_value_inr'])}", f"Distributor: {record['distributor_id']}",
+                "Reply EDIT to change this order."]
+    return "\n".join(head + lines + tail)
+
+
 def read_back_order(s: CallSession) -> dict:
     if s.identity_verified and s.order.lines and not s.cross_sell_offered and \
             recommend.cross_sell(s.retailer_id, s.store, exclude=set(s.order.lines)):
@@ -397,6 +414,11 @@ def confirm_order(s: CallSession) -> dict:
     }
     s.oms.save_order(record)
     s.order_id = record["order_id"]
+    if config.WHATSAPP_PREVIEW:
+        # Outbox record only: a real integration would send this through the WhatsApp Business API.
+        s.oms.add_task(s.call_id, s.retailer_id, "whatsapp_confirmation",
+                       {"order_id": record["order_id"], "sent": False,
+                        "text": whatsapp_confirmation(record, s.language or "English")})
     s.log("order_confirmed", order_id=record["order_id"], total=record["total_value_inr"])
     return {"ok": True, "order": record,
             "message": "Order placed. Thank the retailer and close the call."}

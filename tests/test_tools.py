@@ -414,3 +414,12 @@ def test_list_available_products_in_stock_ranked_max_four(call):
     assert call_tool(call, "list_available_products", {"category": "Livon"})["items"][0]["sku_id"] == "P013"
     assert all(i["sku_id"] != "P012" for i in call_tool(call, "list_available_products",
                                                          {"category": "personal care"})["items"])   # OOS never listed
+
+
+def test_whatsapp_confirmation_outbox_after_order(call, oms):          # feature 2
+    call_tool(call, "add_item", {"sku_id": "P001", "quantity": 10})
+    read_back(call)
+    call_tool(call, "confirm_order", {})
+    [wa] = [t for t in oms.tasks(call.call_id) if t["kind"] == "whatsapp_confirmation"]
+    assert wa["sent"] is False and wa["order_id"].startswith("ORD-")
+    assert "Parachute Coconut Oil 500 ml × 10 = ₹1,760" in wa["text"] and "EDIT" in wa["text"]

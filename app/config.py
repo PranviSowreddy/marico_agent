@@ -104,3 +104,6 @@ HUMAN_TELECALLER_INR_PER_CALL = 25.0   # assumption for comparison: salary+overh
 # Languages the agent speaks and understands in this prototype. Anything else heard is treated as
 # unclear audio; retailers whose preferred language is not listed are called in English.
 ALLOWED_LANGUAGES = ("Hindi", "English")
+
+# ----------------------------------------------------------------------------- feature flags (9 Dec extras)
+WHATSAPP_PREVIEW = True     # mock WhatsApp confirmation after an order (outbox record, never sent)
