@@ -130,11 +130,12 @@ def test_provider_fallback(monkeypatch):
                     return N(choices=[N(message=N(content="hi", tool_calls=None))],
                              usage=N(prompt_tokens=3, completion_tokens=1))
 
-    fake = {"openrouter": Boom, "groq": None, "gemini": OK}
+    fake = {"haiku": Boom, "openrouter": Boom, "groq": None, "gemini": OK}
     monkeypatch.setattr(llm, "_client", lambda p: fake[p["name"]])
+    monkeypatch.delenv("LLM_ONLY", raising=False)
     r = llm.chat([{"role": "user", "content": "x"}])
     assert r.provider == "gemini" and r.content == "hi"
-    assert len(r.errors) == 2 and "429" in r.errors[0]
+    assert len(r.errors) == 3 and "429" in r.errors[0]
 
 
 def test_bracketed_directions_removed():
@@ -179,7 +180,7 @@ def test_leaked_tool_text_falls_back(monkeypatch):
     def client(text):
         return N(chat=N(completions=N(create=lambda **_: N(
             choices=[N(message=N(content=text, tool_calls=None))], usage=None))))
-    fake = {"openrouter": client('ok. { "tool": "add_item", "arguments": {} }'),
+    fake = {"haiku": None, "openrouter": client('ok. { "tool": "add_item", "arguments": {} }'),
             "groq": client("Theek hai ji."), "gemini": None}
     monkeypatch.setattr(llm, "_client", lambda p: fake[p["name"]])
     monkeypatch.delenv("LLM_ONLY", raising=False)

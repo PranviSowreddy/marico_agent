@@ -37,6 +37,9 @@ URGENCY_CAP = 2.0
 # Tried in order; on an error/429/timeout the next one is used. All three speak the OpenAI
 # chat-completions format, so one client handles them. Keys are read from .env.
 LLM_PROVIDERS = [
+    # Default for the demo (9 Dec): Claude Haiku 5.5 via OpenRouter. gpt-oss-120b stays as the first fallback.
+    {"name": "haiku", "base_url": "https://openrouter.ai/api/v1",
+     "key_env": "OPENROUTER_API_KEY", "model": "anthropic/claude-haiku-5.5", "extra_body": {}},
     {"name": "openrouter", "base_url": "https://openrouter.ai/api/v1",
      "key_env": "OPENROUTER_API_KEY", "model": "openai/gpt-oss-120b",
      "extra_body": {"reasoning": {"effort": "low"},
@@ -50,9 +53,10 @@ LLM_PROVIDERS = [
      "key_env": "GEMINI_API_KEY", "model": "gemini-3.5-flash-lite", "extra_body": {}},
     {"name": "gemini_flash", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
      "key_env": "GEMINI_API_KEY", "model": "gemini-3.5-flash", "extra_body": {}, "harness_only": True},
-    # Claude Haiku 5.5 via OpenRouter: opt-in, e.g. LLM_ONLY=haiku,openrouter,groq (A/B against gpt-oss).
-    {"name": "haiku", "base_url": "https://openrouter.ai/api/v1",
-     "key_env": "OPENROUTER_API_KEY", "model": "anthropic/claude-haiku-5.5", "extra_body": {}, "harness_only": True},
+    # Simulated retailer in the harness: cheap, no free-tier rate limits (9 Dec decision).
+    {"name": "openrouter_small", "base_url": "https://openrouter.ai/api/v1",
+     "key_env": "OPENROUTER_API_KEY", "model": "openai/gpt-oss-20b", "extra_body": {"reasoning": {"effort": "low"}},
+     "harness_only": True},
     # Separate Groq quota from gpt-oss-120b, so the simulated retailer never starves the agent's fallback.
     {"name": "groq_small", "base_url": "https://api.groq.com/openai/v1",
      "key_env": "GROQ_API_KEY", "model": "openai/gpt-oss-20b",
@@ -60,7 +64,7 @@ LLM_PROVIDERS = [
 ]
 # The simulated retailer in the scenario harness (M3): free providers only. Gemini's free tier ran out
 # on 9 Dec (Flash: 20 requests/day; Flash Lite: 500/day), so Groq gpt-oss-20b goes first, one call at a time.
-HARNESS_RETAILER_PROVIDERS = "groq,groq_small,gemini"   # 120b follows scripts; 20b hung up mid-call
+HARNESS_RETAILER_PROVIDERS = "openrouter_small,groq,gemini"
 
 LLM_TIMEOUT_S = 30
 LLM_TEMPERATURE = 0.3
