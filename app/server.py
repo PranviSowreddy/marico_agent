@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 
-from app import config, recommend
+from app import config, insights, recommend
 from app.agent import Agent
 from app.data import get_store
 from app.metrics import CallCost
@@ -37,6 +37,12 @@ def index():
 def retailers():
     """Today's call queue (DNC and nothing-due shown as skipped), for the picker and queue tab."""
     return recommend.call_queue(get_store())
+
+
+@app.get("/api/alerts/stockout")
+def stockout():
+    """Distributor stock-out early warning: lost demand from calls + due demand vs stock."""
+    return insights.stockout_alerts(oms, get_store())
 
 
 @app.get("/api/oms/orders")

@@ -70,7 +70,7 @@
 <body>
 <header>
   <h1>Marico · AI telecalling agent <span class="muted">(Asha)</span></h1>
-  <div class="tabs"><button class="on" data-tab="call">Call</button><button data-tab="queue">Today's call queue</button></div>
+  <div class="tabs"><button class="on" data-tab="call">Call</button><button data-tab="queue">Today's call queue</button><button data-tab="alerts">Distributor alerts</button></div>
   <span id="status" class="muted" style="margin-left:auto">not connected</span>
 </header>
 
@@ -116,6 +116,15 @@
   </div>
 </section>
 
+<section id="alertsPanel" class="hidden" style="padding:14px">
+  <div class="card">
+    <h2>Distributor stock-out early warning</h2>
+    <p class="muted" style="margin:0 0 10px">Lost demand from calls (what retailers asked for and could not get) plus retailers due to reorder, against each distributor's stock. Refreshes when you open this tab.</p>
+    <table><thead><tr><th>Severity</th><th>Distributor</th><th>Product</th><th class="n">Stock</th><th class="n">Asked on calls</th><th class="n">Due retailers</th><th class="n">Est. lost</th><th class="n">At risk</th><th class="n">Restock</th></tr></thead>
+      <tbody id="alertsBody"><tr><td colspan="9" class="muted">loading…</td></tr></tbody></table>
+  </div>
+</section>
+
 <script>
 const $ = id => document.getElementById(id);
 let ws, callActive = false, playing = false, queue = [];
@@ -146,7 +155,19 @@ document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
   document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
   $("callPanel").classList.toggle("hidden", b.dataset.tab !== "call");
   $("queuePanel").classList.toggle("hidden", b.dataset.tab !== "queue");
+  $("alertsPanel").classList.toggle("hidden", b.dataset.tab !== "alerts");
+  if (b.dataset.tab === "alerts") loadAlerts();
 });
+async function loadAlerts() {
+  const rows = await (await fetch("/api/alerts/stockout")).json();
+  $("alertsBody").innerHTML = rows.length ? rows.map(a => {
+    const cls = a.severity === "high" ? "bad" : a.severity === "medium" ? "warn" : "";
+    return `<tr title="${esc(a.headline)}"><td><span class="pill ${cls}">${a.severity}</span></td><td>${a.distributor_id}</td><td>${esc(a.product)}</td>
+      <td class="n">${a.stock_units}</td><td class="n">${a.asked_retailers ? a.asked_retailers + " (" + a.asked_units + " units)" : "-"}</td>
+      <td class="n">${a.due_retailers} (${a.due_units} units)</td><td class="n">${rupees(a.est_lost_inr)}</td><td class="n">${rupees(a.at_risk_inr)}</td>
+      <td class="n"><b>${a.restock_units}</b></td></tr>`;
+  }).join("") : `<tr><td colspan="9" class="muted">No stock-out risk right now.</td></tr>`;
+}
 async function loadQueue() {
   queue = await (await fetch("/api/retailers")).json();
   const ACTION = { CALL_TODAY: "Call today", LATER_THIS_WEEK: "Later this week", SKIP: "Skip" };

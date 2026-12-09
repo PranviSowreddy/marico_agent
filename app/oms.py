@@ -67,9 +67,16 @@ class OMS:
         return self._rows("orders", "WHERE call_id=?", (call_id,)) if call_id else self._rows("orders")
 
     def tasks(self, call_id: str | None = None) -> list[dict]:
-        sql = "SELECT kind, payload FROM tasks" + (" WHERE call_id=?" if call_id else "")
-        return [{"kind": k, **json.loads(p)} for k, p in self.db.execute(sql, (call_id,) if call_id else ())]
+        sql = "SELECT call_id, retailer_id, created_at, kind, payload FROM tasks" + (" WHERE call_id=?" if call_id else "")
+        return [{"kind": k, "call_id": c, "retailer_id": r, "created_at": ts, **json.loads(p)}
+                for c, r, ts, k, p in self.db.execute(sql, (call_id,) if call_id else ())]
 
     def insights(self, call_id: str | None = None) -> list[dict]:
-        sql = "SELECT kind, payload FROM insights" + (" WHERE call_id=?" if call_id else "")
-        return [{"kind": k, **json.loads(p)} for k, p in self.db.execute(sql, (call_id,) if call_id else ())]
+        sql = "SELECT call_id, retailer_id, created_at, kind, payload FROM insights" + (" WHERE call_id=?" if call_id else "")
+        return [{"kind": k, "call_id": c, "retailer_id": r, "created_at": ts, **json.loads(p)}
+                for c, r, ts, k, p in self.db.execute(sql, (call_id,) if call_id else ())]
+
+    def calls(self) -> list[dict]:
+        """Every saved call record (outcome, events, language...) with its id and retailer."""
+        return [{"call_id": c, "retailer_id": r, "created_at": ts, **json.loads(p)}
+                for c, r, ts, p in self.db.execute("SELECT call_id, retailer_id, created_at, payload FROM calls")]
