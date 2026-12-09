@@ -106,9 +106,13 @@ HUMAN = re.compile(r"\b(human|real person|insaan|insan|aadmi se|kisi (aadmi|insa
                    r"इंसान|आदमी से|किसी व्यक्ति|सेल्समैन|मैनेजर", re.I)
 
 # Words that signal a complaint about a past order (code notices; the LLM logs it).
-COMPLAINT = re.compile(r"kam (aa|mil|th|nikl|pahunch)|kam diya|kam bheja|galat|short|damage|toot|tuta|tuti|expire|kharab|shikayat|"
-                       r"complain|wrong|missing|nahi aaya|nahin aaya|nahi aaye|less than|leak|"
-                       r"कम आ|कम मिल|गलत|ग़लत|खराब|ख़राब|टूट|शिकायत", re.I)
+# "wrong"/"galat" count only about an order, never "wrong number" / "galat number" (live bug, 9 Dec).
+_ORDER_WORD = r"\s+(quantity|qty|item|items|product|products|order|delivery|maal|saman|samaan|piece|pieces|pack|packs|bill|rate|size)"
+COMPLAINT = re.compile(r"kam (aa|mil|th|nikl|pahunch)|kam diya|kam bheja|short|damage|toot|tuta|tuti|expire|kharab|shikayat|"
+                       r"complain|missing|nahi aaya|nahin aaya|nahi aaye|less than|leak|"
+                       r"\b(wrong|galat|galt)" + _ORDER_WORD + r"|(maal|saman|samaan|order|delivery)\s+galat|"
+                       r"कम आ|कम मिल|खराब|ख़राब|टूट|शिकायत|(गलत|ग़लत)\s+(माल|सामान|ऑर्डर|डिलीवरी|पीस|पैक)|"
+                       r"(माल|सामान|ऑर्डर|डिलीवरी)\s+(गलत|ग़लत)", re.I)
 
 # A bare "9" after a yes/no question is often a misheard "no" (नौ): ask, never act.
 CLARIFY_NINE = {

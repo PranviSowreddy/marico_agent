@@ -73,7 +73,7 @@
 <body>
 <header>
   <h1>Marico · AI telecalling agent <span class="muted">(Asha)</span></h1>
-  <div class="tabs"><button class="on" data-tab="call">Call</button><button data-tab="queue">Today's call queue</button><button data-tab="alerts">Distributor alerts</button></div>
+  <div class="tabs"><button class="on" data-tab="call">Call</button><button data-tab="queue">Today's call queue</button><button data-tab="alerts">Distributor alerts</button><button data-tab="visits">Visit list</button></div>
   <span id="status" class="muted" style="margin-left:auto">not connected</span>
 </header>
 
@@ -129,6 +129,15 @@
   </div>
 </section>
 
+<section id="visitsPanel" class="hidden" style="padding:14px">
+  <div class="card">
+    <h2>Field salesperson visit list</h2>
+    <p class="muted" style="margin:0 0 10px">Built from call outcomes: complaints and requests for a person first, then high-value refusals and repeated out-of-stock requests. Retailers who asked not to be called are left out.</p>
+    <table><thead><tr><th>Priority</th><th>Retailer</th><th>City</th><th>Distributor</th><th class="n">Typical order</th><th>Why visit</th></tr></thead>
+      <tbody id="visitsBody"><tr><td colspan="6" class="muted">loading…</td></tr></tbody></table>
+  </div>
+</section>
+
 <script>
 const $ = id => document.getElementById(id);
 let ws, callActive = false, playing = false, queue = [];
@@ -161,7 +170,16 @@ document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
   $("queuePanel").classList.toggle("hidden", b.dataset.tab !== "queue");
   $("alertsPanel").classList.toggle("hidden", b.dataset.tab !== "alerts");
   if (b.dataset.tab === "alerts") loadAlerts();
+  $("visitsPanel").classList.toggle("hidden", b.dataset.tab !== "visits");
+  if (b.dataset.tab === "visits") loadVisits();
 });
+async function loadVisits() {
+  const rows = await (await fetch("/api/visits")).json();
+  $("visitsBody").innerHTML = rows.length ? rows.map(v => `<tr><td><span class="pill ${v.priority === "high" ? "bad" : "warn"}">${v.priority}</span></td>
+      <td>${v.retailer_id} ${esc(v.name)}</td><td>${esc(v.city)}</td><td>${v.distributor_id}</td><td class="n">${rupees(v.typical_order_inr)}</td>
+      <td>${v.reasons.map(esc).join("<br>")}</td></tr>`).join("")
+    : `<tr><td colspan="6" class="muted">No visits needed yet: make some calls first.</td></tr>`;
+}
 async function loadAlerts() {
   const rows = await (await fetch("/api/alerts/stockout")).json();
   $("alertsBody").innerHTML = rows.length ? rows.map(a => {

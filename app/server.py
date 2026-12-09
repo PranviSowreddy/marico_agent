@@ -45,6 +45,12 @@ def stockout():
     return insights.stockout_alerts(oms, get_store())
 
 
+@app.get("/api/visits")
+def visits():
+    """Field salesperson visit list from call outcomes, each with its reasons."""
+    return insights.visit_list(oms, get_store())
+
+
 @app.get("/api/oms/orders")
 def orders():
     return oms.orders()

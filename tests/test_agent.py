@@ -500,3 +500,13 @@ def test_missed_call_still_respects_do_not_call(oms):
     from app.tools import CallBlocked
     with pytest.raises(CallBlocked):
         Agent("R001", oms, chat=scripted(), reason="missed_call")
+
+
+@pytest.mark.parametrize("text,is_complaint", [
+    ("Sorry, wrong number", False), ("galat number lag gaya", False), ("गलत नंबर है", False),   # live bug 9 Dec
+    ("pichli baar wrong quantity aayi", True), ("maal galat aaya tha", True), ("delivery mein 3 packet kam aaye", True),
+    ("गलत माल आया", True), ("last order had a damaged pack", True),
+])
+def test_complaint_detection_ignores_wrong_number(text, is_complaint):
+    from app.agent import COMPLAINT
+    assert bool(COMPLAINT.search(text)) is is_complaint
