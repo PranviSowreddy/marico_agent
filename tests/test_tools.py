@@ -264,7 +264,7 @@ def test_cannot_end_with_unconfirmed_items(call, oms):                  # CS18 r
     ("क्या आपके पास दो मिनट हैं?", "Haan, do minute hain.", "P009", False),                  # CS18 run 5
     ("Saffola Oats 500 g के 12 पैक भेज दूँ?", "haan bhej do", "P009", True),               # accepted proposal
     ("Saffola Oats 500 g के 12 पैक भेज दूँ?", "nahi, abhi nahi", "P009", False),            # declined
-    ("दो मिनट हैं?", "Parachute 500 ml 10 bhej do", "P001", True),                         # named it
+    ("दो मिनट हैं?", "Parachute 500 ml 5 bhej do", "P001", True),                         # named it
     ("Shall I add Saffola Oats?", "Yes, add the oats.", "P009", True),
     ("दो मिनट हैं?", "[low-confidence transcript] para... da... bhej do", "P001", False),  # unclear audio
     ("Livon Serum 50 ml का ट्रायल पैक जोड़ दूँ?", "Nahi, sirf Parachute 10", "P013", False),
@@ -383,3 +383,11 @@ def test_cross_sell_comes_before_read_back(call):
     assert call_tool(call, "read_back_order", {})["error"] == "cross_sell_first"
     call_tool(call, "offer_cross_sell", {})
     assert call_tool(call, "read_back_order", {})["ok"]
+
+
+def test_retailers_number_wins_over_silent_cap(call):                   # replay 9 Dec
+    call.last_agent_text = "Saffola Oats 500 g के 15 लिए थे, स्टॉक में 13 हैं, क्या 13 भेज दूँ?"
+    call.last_retailer_text = "15 kar do"
+    assert call_tool(call, "add_item", {"sku_id": "P009", "quantity": 13})["error"] == "quantity_mismatch"
+    res = call_tool(call, "add_item", {"sku_id": "P009", "quantity": 15})
+    assert res["error"] == "exceeds_stock" and res["available_units"] == 13

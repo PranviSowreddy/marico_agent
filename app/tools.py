@@ -222,6 +222,14 @@ _PACK_NUM = re.compile(r"(\d+(?:\.\d+)?)\s*(ml|l|ltr|litre|liter|litres|liters|k
                        r"लीटर|लिटर|किलो|ग्राम|मिलीलीटर|एमएल)\b", re.I)
 
 
+def _single_number(said: str | None) -> str | None:
+    """The one quantity the retailer just said (digits, not a pack size), if exactly one."""
+    if not said:
+        return None
+    nums = set(re.findall(r"\d+", _PACK_NUM.sub(" ", said)))
+    return nums.pop() if len(nums) == 1 else None
+
+
 def _qty_only_pack_size(s: CallSession, quantity) -> bool:
     """True if this quantity appears in the conversation only as a pack size ("Saffola Gold 1 liter"
     added as 1 piece). Numbers the agent proposed itself, or said on their own, are fine."""
@@ -244,9 +252,17 @@ def add_item(s: CallSession, sku_id: str, quantity, unit: str = "piece") -> dict
                 "message": f"The retailer said {quantity} only as the pack size, not how many packs. Ask how many."}
     if sku_id in s.store.products and not _requested(s, sku_id):
         s.log("order_rejected", op="add_item", args=[sku_id, quantity, unit], error="not_requested")
+        name = s.store.products[sku_id]["display"]
+        why = (f"The retailer already declined {name}; do not offer it again unless they name it." if sku_id in s.declined
+               else f"The retailer has not asked for {name} or said yes to it.")
         return {"ok": False, "error": "not_requested",
-                "message": f"The retailer has not asked for {s.store.products[sku_id]['display']} or said yes to "
-                           f"it. Ask them first; add it only after a clear yes."}
+                "message": f"{why} Respond to what they just said: \"{s.last_retailer_text}\"."}
+    said_n = _single_number(s.last_retailer_text)
+    if said_n is not None and str(quantity) != said_n and str(unit).lower() not in ("dozen", "darjan"):
+        s.log("order_rejected", op="add_item", args=[sku_id, quantity, unit], error="quantity_mismatch")
+        return {"ok": False, "error": "quantity_mismatch",
+                "message": f"The retailer said {said_n}. Use their number; if it is more than the stock the tool "
+                           f"will tell you, and then you tell them how many are available."}
     return _order_op(s, s.order.add_item, sku_id, quantity, unit)
 
 
