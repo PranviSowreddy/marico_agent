@@ -17,9 +17,11 @@ cd marico-agent
 uv venv --python 3.12 .venv && source .venv/bin/activate
 uv pip install -r requirements.txt
 cp .env.example .env          # add OPENROUTER_API_KEY and SARVAM_API_KEY (GROQ/GEMINI optional fallbacks)
-python -m pytest -q           # 169 tests, no network
+python -m pytest -q           # 184 tests, no network
 uvicorn app.server:app --port 8000 --reload   # open http://localhost:8000 in Chrome, allow the mic
 ```
+Tabs: **Call** · **Today's call queue** · **Distributor alerts** (stock-out early warning) · **Visit list** (field follow-ups). After an order, a mock WhatsApp confirmation appears; **Retailer gave a missed call** starts a callback.
+
 Pick a retailer (R003 Friends Provisions is a good Hindi demo; R001 shows a Do-Not-Call refusal),
 press **Start call** and talk. The right panel shows the retailer card, the live order, every tool
 call (including refusals), the final order JSON and a cost meter. A text box works without a mic.

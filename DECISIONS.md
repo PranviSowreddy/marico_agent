@@ -75,3 +75,14 @@ Skipped: delivery dates (no data), festival greetings / loyalty points (invented
 | 34 | Claude Haiku 5.5 (OpenRouter) is the default; gpt-oss-120b is the first fallback | A/B on the same 22 scenarios and the same simulated retailer: Haiku 14/22, gpt-oss 9/22; Haiku needed 21% fewer LLM calls (136 vs 172), so turn time is similar despite 1.36 s vs 0.91 s per call |
 | 35 | The harness retailer is Haiku | gpt-oss-20b glued replies together and hung up mid-call, which measured the retailer, not Asha |
 | 36 | Final run: 20/22 | Both misses were the simulated retailer leaving its script (CS09 asked not to be called again; CS18 never sent the garbled line); Asha's actions were correct |
+
+## Sales tools added 9 Dec (feature freeze 18:00)
+| # | Decision | Why |
+|---|---|---|
+| 37 | Distributor stock-out early warning (`app/insights.py`, Distributor alerts tab): lost demand from calls + retailers due to reorder vs stock, with sales at risk and a restock suggestion | Turns call data into supply-planning action |
+| 38 | WhatsApp-style order confirmation written by code from the saved order, kept as an unsent outbox record | Retailer gets a written record that cannot disagree with the read-back |
+| 39 | "Retailer gave a missed call" starts a callback with its own greeting; skips the permission question; DNC still blocks | Retailer-initiated contact |
+| 40 | Field visit list from call outcomes (complaints, escalations, high-value refusals, repeated stock-outs); DNC retailers left out | People go where people matter |
+| 41 | Complaint words "wrong"/"galat" count only about an order, never "wrong number" | A wrong-number call had been logged as a complaint |
+| 42 | Harness injects the scripted lines a scenario is built on (CS05 English switch, CS18 garbled line) | The retailer model sometimes ignored its script |
+| 43 | Final build: full run 21/22 (CS05 miss = retailer never switched language); with the switch injected, 22/22 | Evidence for the deck |
