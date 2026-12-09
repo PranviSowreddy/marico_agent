@@ -522,6 +522,12 @@ def end_call(s: CallSession, outcome: str) -> dict:
         return {"ok": False, "error": "bad_outcome", "message": f"Outcome must be one of {sorted(OUTCOMES)}."}
     if outcome == "ORDER_PLACED" and not s.order_id:
         return {"ok": False, "error": "no_order", "message": "No order was confirmed in this call."}
+    needs = {"CALLBACK": "callback", "ESCALATED": "escalation", "DNC": "do_not_call"}.get(outcome)
+    if needs and not any(e["kind"] == needs for e in s.events):
+        # An outcome must be backed by its record (CS04 run, 9 Dec: end_call(CALLBACK) with nothing booked).
+        return {"ok": False, "error": "outcome_not_backed",
+                "message": f"No {needs.replace('_', ' ')} was recorded in this call, so it cannot end as {outcome}. "
+                           f"Continue the conversation: ask the retailer what they need."}
     if s.order.lines and not s.order_id and outcome not in _CAN_DROP_ITEMS:
         return {"ok": False, "error": "unconfirmed_order",
                 "message": "The order has items that were never confirmed. Read the order back and ask for "

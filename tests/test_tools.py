@@ -430,3 +430,14 @@ def test_ambiguous_search_with_out_of_stock_pack_logs_possible_lost_demand(call,
     assert res["status"] == "ambiguous"
     [ld] = [i for i in oms.insights(call.call_id) if i["kind"] == "lost_demand"]
     assert ld["sku_id"] == "P012" and ld["confidence"] == "possible"
+
+
+@pytest.mark.parametrize("outcome", ["CALLBACK", "ESCALATED", "DNC"])
+def test_outcome_must_be_backed_by_a_record(call, outcome):            # CS04, 9 Dec run
+    res = call_tool(call, "end_call", {"outcome": outcome})
+    assert res["error"] == "outcome_not_backed" and call.outcome is None
+
+
+def test_callback_outcome_ok_once_booked(call):
+    call_tool(call, "schedule_callback", {"when": "kal 11 baje"})
+    assert call_tool(call, "end_call", {"outcome": "CALLBACK"})["ok"]
