@@ -45,6 +45,15 @@ def safe_word(w: str) -> bool:
     return not re.fullmatch(r"[A-Za-z' ]+", w) or len(w.strip()) >= 3
 
 
+# Romanised yes/no forms of Hindi/English: never a number or a "sounds like no" nine, whatever a file says
+# (Odia lists "naa" as nine-like; in a Hindi call "naa" is just "no").
+_COMMON_YES_NO = {"naa", "nah", "nahi", "nahin", "haan", "han", "haa", "okay", "yes", "yeah"}
+
+
+def safe_number_word(w: str) -> bool:
+    return safe_word(w) and w.strip().lower() not in _COMMON_YES_NO
+
+
 def marathi_bundle() -> dict:
     return bundle("Marathi")
 

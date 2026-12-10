@@ -75,6 +75,20 @@ NATIVE_CATALOG_WORDS = {
     "એક્ટિવ": "active", "મિલીલીટર": "ml", "એમએલ": "ml", "લિટરના": "litre", "લિટર": "litre", "લીટર": "litre",
     "કિલો": "kilo", "ગ્રામ": "g", "બોટલ": "bottle", "એલોવેરા": "aloe", "જાસ્મિન": "jasmine", "પીનટ": "peanut",
     "બટર": "butter", "ડીઓ": "deo",
+    # Tamil
+    "பாரஷூட்": "parachute", "பாராசூட்": "parachute", "பாராஷூட்": "parachute", "சஃபோலா": "saffola", "சபோலா": "saffola",
+    "கோல்ட்": "gold", "லிவோன்": "livon", "நிஹார்": "nihar", "நேச்சுரல்ஸ்": "naturals", "கோகோனட்": "coconut",
+    "ஆயில்": "oil", "ஓட்ஸ்": "oats", "மில்லிலிட்டர்": "ml", "மில்லி லிட்டர்": "ml", "லிட்டர்": "litre",
+    "கிலோகிராம்": "kilo", "கிலோ": "kilo", "சீரம்": "serum",
+    # Odia
+    "ପାରାଚୁଟ୍": "parachute", "ପାରାସୁଟ୍": "parachute", "କୋକୋନଟ୍": "coconut", "ଅଏଲ୍": "oil", "ମିଲିଲିଟର୍": "ml",
+    "ମିଲିଲିଟର": "ml", "ମିଲିଟର୍": "ml", "ସଫୋଲା": "saffola", "ସେଫୋଲା": "saffola", "ଗୋଲ୍ଡ": "gold", "ଲିଟର": "litre",
+    "ଲିଭୋନ୍": "livon", "ସିରମ୍": "serum", "ନିହାର": "nihar", "ନ୍ୟାଚୁରାଲ୍ସ": "naturals", "ଓଟ୍ସ": "oats",
+    "କିଲୋଗ୍ରାମ": "kilo",
+    # Punjabi
+    "ਪੈਰਾਸ਼ੂਟ": "parachute", "ਕੋਕੋਨਟ": "coconut", "ਆਇਲ": "oil", "ਮਿਲੀਲੀਟਰ": "ml", "ਸਫੋਲਾ": "saffola",
+    "ਸਫੋਨਾ": "saffola", "ਗੋਲਡ": "gold", "ਲੀਟਰ": "litre", "ਲਿਵੋਨ": "livon", "ਸੀਰਮ": "serum", "ਨਿਹਾਰ": "nihar",
+    "ਨਿਹਾਲ": "nihar", "ਨੈਚੁਰਲਸ": "naturals", "ਓਟਸ": "oats", "ਕਿਲੋਗ੍ਰਾਮ": "kilo",
     # Bengali and Assamese (same script; ৰ ৱ are Assamese)
     "প্যারাশুট": "parachute", "পেৰাচুট": "parachute", "পেরাসুট": "parachute", "সফলা": "saffola", "সাফোলা": "saffola",
     "সফোলা": "saffola", "লিভন": "livon", "লিভোন": "livon", "সেট ওয়েট": "set wet", "নিহার": "nihar",

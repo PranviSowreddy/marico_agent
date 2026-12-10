@@ -183,8 +183,24 @@ def test_languages_with_files_are_enabled():
     on = config.allowed_languages()
     for lang in ("Hindi", "English", "Marathi", "Telugu", "Kannada", "Malayalam", "Gujarati", "Bengali", "Assamese"):
         assert lang in on
-    for lang in ("Tamil", "Odia", "Punjabi"):                              # no file yet: human callback
-        assert (lang in on) == config.line_file(lang).exists()
+    for lang in ("Tamil", "Odia", "Punjabi"):
+        assert lang in on
+    assert "Urdu" not in on and language.requested_unsupported("Urdu mein baat karo") == "Urdu"
+
+
+@pytest.mark.parametrize("reply,is_no", [
+    ("இல்ல", True), ("illa", True), ("இல்ல, வேண்டாம்", True), ("illa sir vendaam", True),
+    ("500 ml இல்ல 1 litre", False),                                   # "or" in spoken Tamil
+    ("Saffola Gold 500 ml illa 1 litre kudunga", False),
+])
+def test_tamil_illa_is_no_only_at_the_start_of_a_short_reply(reply, is_no):
+    from app import tools
+    assert bool(tools._NO.search(reply)) is is_no
+
+
+def test_naa_is_never_a_number_word():
+    from app import agent
+    assert agent._bare_number("naa") is None and "naa" not in agent._AMBIGUOUS_NINE_WORDS
 
 
 @pytest.mark.parametrize("text,tag,expected", [
@@ -218,6 +234,10 @@ def test_short_romanised_file_words_do_not_leak_into_other_languages():
     ("സഫോല ഗോൾഡ് 1 ലിറ്റർ 8 പാക്ക്", "P006"),
     ("પેરાશૂટ કોકોનટ ઓઇલ 500 મિલીલીટર બારપેક", "P001"),
     ("সফলা গোল্ড 1 লিটার 8 প্যাক", "P006"),
+    ("பாரஷூட் கோகோனட் ஆயில் 500 மில்லிலிட்டர் 12 பேக்", "P001"),
+    ("லிவோன்ஸியம் 50 மில்லி லிட்டர் 12 பேக்", "P013"),
+    ("ସଫୋଲା ଗୋଲ୍ଡ 1 ଲିଟର ବାର ପ୍ୟାକ୍", "P006"),
+    ("ਨਿਹਾਲ ਨੈਚੁਰਲਸ ਕੋਕੋਨਟ ਆਇਲ 200 ਮਿਲੀਲੀਟਰ", "P017"),
 ])
 def test_native_script_brand_names_find_the_sku(heard, sku):
     from app import catalog

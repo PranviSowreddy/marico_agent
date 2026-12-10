@@ -94,7 +94,10 @@ def _words(key: str, skip: tuple = ()) -> str:
 _MR_YES_EXTRA = _words("yes_words", skip=("ho", "हो", "हां"))   # (all files; name kept)
 _TE_YES_EXTRA = "(?!x)x"
 _TE_GO_AHEAD = _words("go_ahead_words_for_shop_check_and_permission_only")
-_NO_EXTRA = _words("no_words")
+# Tamil இல்ல / "illa" also means "or" ("500 ml illa 1 litre"; tamil_lines.json no_word_caution): it counts as
+# "no" only as the whole reply or at the start of a short reply (Kannada/Malayalam "illa" = no works the same way).
+_NO_CAUTION = ("இல்ல", "illa")
+_NO_EXTRA = _words("no_words", skip=_NO_CAUTION)
 _DONT_KNOW_EXTRA = _words("dont_know_words")
 # English number words count too (a Hindi call switched to English: "send twelve packs" = 12). Not "one":
 # "yes, the same one" is not a quantity.
@@ -102,7 +105,7 @@ _EN_NUMBERS = {w: i for i, w in enumerate("x x two three four five six seven eig
                                           "fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()) if i >= 2}
 _EN_NUMBERS.update({"thirty": 30, "forty": 40, "fifty": 50, "hundred": 100})
 _NUM_MAP = {k.lower(): str(v) for k, v in
-            {**{k: v for b in _BUNDLES.values() for k, v in b.get("number_words", {}).items() if language.safe_word(k)},
+            {**{k: v for b in _BUNDLES.values() for k, v in b.get("number_words", {}).items() if language.safe_number_word(k)},
              **_EN_NUMBERS}.items()}
 _NUM_PATTERN = "|".join(re.escape(k) for k in sorted(_NUM_MAP, key=len, reverse=True))
 
@@ -269,8 +272,19 @@ _SAID_QTY = re.compile(r"\d+|\b(ek|do|teen|char|chaar|paanch|panch|chhe|saat|aat
                   r"dozen|darjan)\b|"
                   + _WB_L + r"(" + _NUM_PATTERN + r")" + _WB_R + r"|"
                   r"एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|नौ|दस|बारह|बीस", re.I)
-_NO = re.compile(r"\b(nahi|nahin|nai|na|no|mat|not|don't|dont|ledu|vaddu|nako|illai|vendam|beda)\b|"
-                 + _WB_L + r"(" + _NO_EXTRA + r")" + _WB_R + r"|नहीं|मत", re.I)
+_NO_PLAIN = re.compile(r"\b(nahi|nahin|nai|na|no|mat|not|don't|dont|ledu|vaddu|nako|illai|vendam|beda)\b|"
+                       + _WB_L + r"(" + _NO_EXTRA + r")" + _WB_R + r"|नहीं|मत", re.I)
+_NO_START = re.compile(r"^\W*(" + "|".join(_NO_CAUTION) + r")" + _WB_R, re.I)
+
+
+class _NoMatcher:
+    """_NO.search(text): a clear "no". Caution words count only at the start of a reply of at most 4 words."""
+    def search(self, text: str | None):
+        t = text or ""
+        return _NO_PLAIN.search(t) or (_NO_START.search(t) if len(t.split()) <= 4 else None)
+
+
+_NO = _NoMatcher()
 
 
 def _has_digits(text: str) -> bool:

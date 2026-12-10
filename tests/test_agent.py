@@ -161,7 +161,7 @@ def test_opening_is_template_with_ai_disclosure(oms):
 def test_opening_without_template_uses_llm_without_tools(oms):
     chat = scripted("வணக்கம், நான் Asha, Marico-வின் AI sales assistant.")
     a = Agent("R003", oms, chat=chat)
-    a.session.language = "Tamil"
+    a.session.language = "Urdu"                    # no greeting template (every Indian language now has one)
     a.opening()
     assert chat.seen[0]["tools"] is False and not a.session.identity_checked
 
@@ -250,7 +250,7 @@ def test_only_hindi_and_english_come_out(monkeypatch):
     from app import config
     from app.language import detect, allowed, requested_unsupported
     assert detect("दहा पीस पाठवा", "Marathi") == "Marathi"
-    assert allowed("Tamil") == "English"                      # no tamil_lines.json yet
+    assert allowed("Urdu") == "English"                       # no line file
     monkeypatch.setattr(config, "ENABLED_LANGUAGES", ("hi", "en"))
     assert detect("दहा पीस पाठवा", "Marathi") == "Hindi"
     assert requested_unsupported("मराठीत बोला") == "Marathi"
@@ -669,8 +669,8 @@ def test_busy_turn_note_proposes_usual_time(oms):
 
 
 @pytest.mark.parametrize("text,lang", [("Telugu lo matladandi, Telugu mein baat karo", None),
-                                       ("Can you speak Tamil?", "Tamil"), ("तमिल में बात कीजिए", "Tamil"),
-                                       ("తెలుగులో మాట్లాడండి", None), ("தமிழில் பேசுங்கள்", "Tamil"),
+                                       ("Can you speak Urdu?", "Urdu"), ("उर्दू में बात कीजिए", "Urdu"),
+                                       ("తెలుగులో మాట్లాడండి", None), ("தமிழில் பேசுங்கள்", None),
                                        ("Parachute 10 bhejo", None), ("haan bolo", None)])
 def test_unsupported_language_request_detected(text, lang):
     from app.language import requested_unsupported
@@ -680,13 +680,13 @@ def test_unsupported_language_request_detected(text, lang):
 def test_unsupported_language_creates_human_callback_on_visit_list(oms):
     from app.insights import visit_list
     a = _verified(oms)
-    reply = a.respond("Can you speak Tamil?")
+    reply = a.respond("Can you speak Urdu?")
     tasks = [t for t in oms.tasks(a.session.call_id) if t["kind"] == "language_callback"]
-    assert len(tasks) == 1 and tasks[0]["language"] == "Tamil"
-    assert ("Sorry" in reply or "माफ़" in reply) and ("Tamil" in reply or "तमिल" in reply)
+    assert len(tasks) == 1 and tasks[0]["language"] == "Urdu"
+    assert ("Sorry" in reply or "माफ़" in reply) and ("Urdu" in reply or "उर्दू" in reply)
     assert "?" not in reply and a.ended and a.session.outcome == "CALLBACK"
     row = [v for v in visit_list(oms) if v["retailer_id"] == "R003"][0]
-    assert "Call back in Tamil (human)" in row["reasons"]
+    assert "Call back in Urdu (human)" in row["reasons"]
 
 
 def test_telugu_handoff_avunu_cheppandi_then_telugulo_matladandi(oms, monkeypatch):
@@ -743,9 +743,8 @@ def test_marathi_code_written_lines_from_json(oms):
     tools.call_tool(a.session, "read_back_order", {})
     tools.call_tool(a.session, "confirm_order", {})
     conf = tools.spoken_confirmation(a.session, "Marathi")
-    assert conf == mr["confirmed"].format(items="Parachute Coconut Oil 500 ml, 10 पॅक", total="1,760")
-    assert ".." not in conf
-    # the Marathi file's "confirmed" line repeats the items ({items}); the other files keep it short
+    assert conf == "तुमची ऑर्डर कन्फर्म झाली. एकूण 1,760 रुपये. धन्यवाद जी!"      # short form
+    assert "Parachute" not in conf
     assert REPEAT_LINE["Marathi"] == mr["say_again"]
     assert FALLBACK_LINE["Marathi"] == mr["all_providers_failed"]
     assert CLARIFY_NINE["Marathi"] == mr["no_or_nine"]

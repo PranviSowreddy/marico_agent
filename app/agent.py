@@ -171,12 +171,12 @@ SAFE_LINE = {
     **_from_files("say_again"),
     "English": "Sorry, could you tell me that once more?",
 }
-_NUM_WORDS = {**{k.lower(): str(v) for b in _BUNDLES.values() for k, v in b.get("number_words", {}).items() if language.safe_word(k)},
-              **{w.lower(): "9" for b in _BUNDLES.values() for w in b.get("ambiguous_with_no", []) if language.safe_word(w)},
+_NUM_WORDS = {**{k.lower(): str(v) for b in _BUNDLES.values() for k, v in b.get("number_words", {}).items() if language.safe_number_word(k)},
+              **{w.lower(): "9" for b in _BUNDLES.values() for w in b.get("ambiguous_with_no", []) if language.safe_number_word(w)},
               "nau": "9", "नौ": "9", "nine": "9", "ek": "1", "do": "2", "teen": "3", "char": "4", "paanch": "5",
               "das": "10", "बारह": "12", "दस": "10", "बीस": "20"}
 _AMBIGUOUS_NINE_WORDS = {"9", "नौ", "nau", "nine",
-                         *(w.lower() for b in _BUNDLES.values() for w in b.get("ambiguous_with_no", []) if language.safe_word(w))}
+                         *(w.lower() for b in _BUNDLES.values() for w in b.get("ambiguous_with_no", []) if language.safe_number_word(w))}
 
 
 def _bare_number(text: str) -> str | None:
@@ -213,9 +213,9 @@ def _is_yes_no_question(text: str | None) -> bool:
 
 
 _LANG_HI = {
-    "Telugu": "तेलुगु", "Tamil": "तमिल", "Kannada": "कन्नड़", "Bengali": "बंगाली",
+    "Urdu": "उर्दू", "Konkani": "कोंकणी", "Telugu": "तेलुगु", "Tamil": "तमिल", "Kannada": "कन्नड़", "Bengali": "बंगाली",
     "Marathi": "मराठी", "Gujarati": "गुजराती", "Malayalam": "मलयालम",
-    "Odia": "ओड़िया", "Punjabi": "पंजाबी", "Assamese": "असमिया",
+    "Odia": "ओड़िया", "Punjabi": "पंजाबी", "Assamese": "असमिया", "Urdu": "उर्दू", "Konkani": "कोंकणी",
 }
 
 

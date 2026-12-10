@@ -51,6 +51,18 @@ LLM_ONLY=openrouter,groq,gemini uvicorn app.server:app --port 8000   # run on gp
 | Data | Excel workbook loaded in memory (`app/data.py`) | swap for a DB/DMS behind the same module |
 | Order record | JSON in SQLite (`app/oms.py`), same payload a DMS API would get | |
 
+## Languages
+
+The retailer's preferred language (from the data) starts the call; code decides every switch (`agent.resolve_language()`). Each language other than Hindi and English is switched on by its line file in `data/`.
+
+| Language | Status |
+|---|---|
+| Hindi, English | checked (lines in code) |
+| Marathi, Telugu | checked (`marathi_lines.json`, `telugu_lines.json`) |
+| Tamil, Kannada, Malayalam, Gujarati, Bengali, Odia, Punjabi, Assamese | **beta: native-speaker check pending** |
+
+Assamese is spoken with the Bengali voice (Sarvam has no Assamese voice). The supervisor console shows a "beta" tag next to these languages.
+
 ## Code map
 | File | What it does |
 |---|---|
@@ -61,7 +73,7 @@ LLM_ONLY=openrouter,groq,gemini uvicorn app.server:app --port 8000   # run on gp
 | `app/order.py` | Order state machine and validation (stock, units, read-back before confirm) |
 | `app/tools.py` | The 18 tools the LLM can call and their guards; no discount tool by design |
 | `app/agent.py` | System prompt, the LLM ↔ tool loop, code-made replies (read-back, confirmation, clarifications) |
-| `app/language.py` | Reply language: switches only on an explicit request or a clear full sentence |
+| `app/language.py` | Line files, scripts, switch requests in any script, voice from script (`language_for`); the reply-language rules are `agent.resolve_language()` |
 | `app/providers/` | LLM, speech-to-text and text-to-speech adapters with fallback |
 | `app/server.py`, `web/index.html` | Voice web app and live panel |
 | `tests/` | Unit tests per rule and per live-test bug; `harness.py` + `scenarios.yaml` for 22 scenario calls |
@@ -88,7 +100,7 @@ Saffola Gold" is ambiguous; 16 product-distributor pairs are out of stock.
 
 ## Limitations
 - Browser voice, not a phone line; no barge-in (the mic pauses while Asha speaks).
-- Hindi and English only; other languages are configuration (speech codes, voices, word lists).
+- Languages: Hindi and English are built in; every other language is on because its line file exists in `data/<language>_lines.json`. Lines in languages marked **beta** were not yet checked by a native speaker.
 - Stock is a snapshot; nothing is reserved. SQLite resets are fine for a demo.
 - The human cost (₹15 per call) is an assumption: ₹20k salary × 1.5 overhead ÷ about 1,900 calls a month.
 - Full AI call cost (STT + TTS + LLM): ~₹8.6 per measured call (LLM-only: ₹2.16 on Haiku); telephony per-minute and TRAI DLT/compliance costs are not included.

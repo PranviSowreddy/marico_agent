@@ -156,6 +156,12 @@ let ws, callActive = false, playing = false, queue = [];
 
 // ------------------------------------------------------------------ UI helpers
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+// Languages whose lines were not yet checked by a native speaker carry a "beta" tag.
+const CHECKED_LANGUAGES = new Set(["Hindi", "English", "Marathi", "Telugu"]);
+function langTag(lang) {
+  if (!lang) return "";
+  return esc(lang) + (CHECKED_LANGUAGES.has(lang) ? "" : ` <span class="pill warn" title="beta: native-speaker check pending">beta</span>`);
+}
 function bubble(cls, text, meta) {
   const d = document.createElement("div"); d.className = "bub " + cls;
   d.innerHTML = esc(text) + (meta ? `<div class="meta">${meta}</div>` : "");
@@ -221,7 +227,7 @@ async function loadQueue() {
     const cls = q.action === "CALL_TODAY" ? "ok" : q.action === "SKIP" ? "bad" : "warn";
     const label = { CALL_TODAY: "Call today", LATER_THIS_WEEK: "Later this week", SKIP: "Skip" }[q.action];
     return `<tr><td>${i + 1}</td><td>${q.retailer_id} ${esc(q.name)}</td><td><span class="pill ${cls}">${label}</span></td>
-      <td>${q.window || ""}</td><td>${q.language || ""}</td><td class="n">${q.priority || ""}</td><td>${esc(q.reason)}</td>
+      <td>${q.window || ""}</td><td>${langTag(q.language)}</td><td class="n">${q.priority || ""}</td><td>${esc(q.reason)}</td>
       <td><button class="b" data-call="${q.retailer_id}">Call</button></td></tr>`;
   }).join("");
   document.querySelectorAll("[data-call]").forEach(b => b.onclick = () => {
@@ -250,7 +256,7 @@ function handle(m) {
   }
   else if (m.type === "agent") {
     stopFiller(); setCallLanguage(m.language);
-    const t = m.timing || {}; const parts = [m.language];
+    const t = m.timing || {}; const parts = [langTag(m.language)];
     if (t.stt_s != null) parts.push(`stt ${t.stt_s}s`); if (t.agent_s != null) parts.push(`agent ${t.agent_s}s`);
     lastAgentBubble = bubble("agent", m.text, parts.join(" · "));
     if (m.audio_parts > 0) expectAudio(m.audio_parts); else afterAgentTurn();
@@ -286,7 +292,7 @@ function renderCard(c) {
   $("cardBox").className = "";
   $("cardBox").innerHTML = `<div class="kv">
       <div>Retailer</div><div><b>${esc(c.retailer_name)}</b> (${c.retailer_id}), ${esc(c.city)}</div>
-      <div>Language</div><div>${esc(c.preferred_language)}</div>
+      <div>Language</div><div>${langTag(c.preferred_language)}</div>
       <div>Segment</div><div>${esc(c.segment)} · ${esc(c.outlet_type)} · cycle ${c.purchase_cycle_days} days · typical ${rupees(c.typical_order_value_inr)}</div>
       <div>Cross-sell</div><div>${c.cross_sell ? esc(c.cross_sell.name) + " ×" + c.cross_sell.suggested_qty : "none"}</div>
       ${oos ? `<div>Due, out of stock</div><div>${oos}</div>` : ""}</div>
