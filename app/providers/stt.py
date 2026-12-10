@@ -1,4 +1,4 @@
-"""Speech-to-text: transcribe(audio) -> Transcript. Sarvam saaras:v4 (auto-detect) first, Groq Whisper as fallback.
+"""Speech-to-text: transcribe(audio) -> Transcript. Sarvam saaras:v4 (call language) first, Groq Whisper as fallback.
 
 confidence is 0..1 when the provider gives one (Whisper: mean segment log-prob); Sarvam gives
 only a language-ID probability, so a low value there is used as the unclear-audio signal.
@@ -48,9 +48,9 @@ def _key(name: str) -> str:
 
 
 def _sarvam(audio: bytes, filename: str, mime: str, call_language: str = "Hindi") -> tuple[str, str | None, float | None]:
-    """Sarvam saaras:v4 with language_code="unknown": returns the text in the spoken language's own script,
-    Sarvam's language guess and its confidence. No keyterm list (it pushed short Hindi into English).
-    The reply language is decided from this in code (agent.resolve_language), never by the tag alone."""
+    """Sarvam saaras:v4 fixed to the call's current language (mr-IN for a Marathi call), so replies come back
+    in that language's script. No keyterm list. The returned language tag is logged only: it never switches
+    the call (agent.resolve_language)."""
     key = _key("SARVAM_API_KEY")
     if not key:
         raise STTFailed("no SARVAM_API_KEY")
@@ -63,8 +63,8 @@ def _sarvam(audio: bytes, filename: str, mime: str, call_language: str = "Hindi"
 
 
 def _sarvam_params(call_language: str = "Hindi") -> dict:
-    """Auto-detect: the same request whatever the call language (call_language is not used)."""
-    return {"model": config.SARVAM_STT_MODEL, "language_code": config.SARVAM_STT_LANGUAGE}
+    from app.providers.speech_lang import CODES
+    return {"model": config.SARVAM_STT_MODEL, "language_code": CODES.get(call_language, "hi-IN")}
 
 
 def _whisper(audio: bytes, filename: str, mime: str, call_language: str = "Hindi") -> tuple[str, str | None, float | None]:

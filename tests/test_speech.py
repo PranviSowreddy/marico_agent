@@ -46,10 +46,11 @@ def test_sentence_split():
     assert len(split_sentences("Your order is Parachute 500 ml, 10 pieces, total 1,760 rupees. Shall I confirm this order now?")) == 2
 
 
-def test_sarvam_auto_detects_whatever_the_call_language():
+def test_sarvam_fixed_to_the_call_language():
     from app.providers.stt import _sarvam_params
-    for lang in ("Hindi", "Marathi", "Telugu", "English", "Tamil"):
-        assert _sarvam_params(lang) == {"model": "saaras:v4", "language_code": "unknown"}   # no keyterm list
+    for lang, code in (("Hindi", "hi-IN"), ("Marathi", "mr-IN"), ("Telugu", "te-IN"), ("English", "en-IN"),
+                       ("Tamil", "ta-IN"), ("Odia", "od-IN")):
+        assert _sarvam_params(lang) == {"model": "saaras:v4", "language_code": code}   # no keyterm list
 
 
 def test_marathi_tts_uses_mr_in(monkeypatch):
@@ -80,8 +81,8 @@ def test_telugu_tts_and_stt_preserve_telugu(monkeypatch):
         def json(self): return {"transcript": "పారాచూట్ 10 ప్యాక్‌లు పంపండి", "language_code": "te-IN",
                                 "language_probability": 0.95}
     monkeypatch.setattr(stt.httpx, "post", lambda *a, **kw: seen.update(stt_data=kw["data"]) or Resp())
-    tr = stt.transcribe(b"x", call_language="Hindi")                 # a Hindi call: Telugu is still detected
-    assert seen["stt_data"]["language_code"] == "unknown"
+    tr = stt.transcribe(b"x", call_language="Telugu")
+    assert seen["stt_data"]["language_code"] == "te-IN"
     assert tr.text == "పారాచూట్ 10 ప్యాక్‌లు పంపండి" and tr.language == "Telugu" and tr.confidence == 0.95
 
 

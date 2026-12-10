@@ -128,7 +128,7 @@ class Call:
         self.say(self.agent.opening(), voice, {})
 
     def heard_audio(self, audio: bytes, mime: str, seconds: float, voice: bool) -> None:
-        # Sarvam auto-detects the language; the call language is passed only for the Whisper fallback.
+        # STT is fixed to the call's current language (preferred language, or the one explicitly asked for).
         call_lang = self.agent.session.language if self.agent else "Hindi"
         try:
             t = stt.transcribe(audio, "speech.wav" if "wav" in mime else "speech.webm", mime, seconds, call_lang)
@@ -153,8 +153,7 @@ class Call:
             self.agent.session.log("unclear_audio", text=t.text, confidence=t.confidence, stt_language=t.language)
             self.say(self.agent.didnt_hear(), voice, {"stt_s": t.latency_s})
             return
-        # The reply language is decided in code from the words, script, STT tag and confidence
-        # (agent.resolve_language).
+        # The call language changes only on an explicit request (agent.resolve_language); the STT tag is logged.
         self.respond(t.text, voice, {"stt_s": t.latency_s}, stt_language=t.language, confidence=t.confidence)
 
     def respond(self, text: str, voice: bool, timing: dict, lang: str | None = None,

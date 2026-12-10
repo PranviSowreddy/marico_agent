@@ -308,141 +308,14 @@ MISSED_CALL_NOTE = ("\nTHIS CALL: a callback to the retailer's missed call (they
                     "I help you today?\"); offer due products after their own items.")
 
 # ----------------------------------------------------------------------------- reply language (code, every turn)
-_UNITS = set("""ml l ltr litre litres liter liters kg kilo kilos g gm gms gram grams piece pieces pcs pc pack packs
-packet packets box boxes bottle bottles dozen carton cartons unit units can cans jar jars pouch pouches sachet
-sachets rs rupees rupee""".split())
-_EN_NUMBER_WORDS = set("""one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen
-sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand half
-quarter""".split())
-
-
-@lru_cache(maxsize=1)
-def _catalogue_words() -> frozenset[str]:
-    """Brand, product, pack and category words from the catalogue (never count as English)."""
-    st = get_store()
-    words = set(catalog.BRANDS) | set(catalog.KEYWORDS)
-    for p in st.products.values():
-        for field in ("Product_Name", "Brand", "Pack_Size", "Category", "Sub_Category"):
-            words |= {w for w in re.findall(r"[a-z]+", str(p.get(field, "")).lower()) if len(w) > 1}
-    return frozenset(words)
-
-
-def real_english_words(text: str, shop_name: str = "") -> list[str]:
-    """Latin words that are real English: not the store's name, not brand / product words (also misheard,
-    "Safola"), not units, numbers or romanised Hindi / Marathi / Telugu."""
-    shop = {w for w in re.findall(r"[a-z]+", (shop_name or "").lower())}
-    vocab = _catalogue_words()
-    regional = language.HINGLISH | language._mr_roman_words() | language._te_roman_words()
-    out = []
-    for w in re.findall(r"[a-z]+(?:'[a-z]+)?", (text or "").lower()):
-        if w in shop or w in vocab or w in _UNITS or w in _EN_NUMBER_WORDS or w in regional:
-            continue
-        if len(w) >= 4 and difflib.get_close_matches(w, vocab, n=1, cutoff=0.8):
-            continue                                       # "safola", "parashoot", "livonn"
-        out.append(w)
-    return out
-
-
-def _answer_words() -> frozenset[str]:
-    """Yes / no / go-ahead / don't-know / number words of every language (tokens, lower case)."""
-    words = set("""yes yeah yep ok okay no nope sure fine haan han haa ha ji haanji nahi nahin na hmm hm theek thik
-    accha achha acha bolo boliye bilkul""".split()) | {"हाँ", "हां", "हा", "जी", "नहीं", "नही", "ना", "बोलो", "बोला",
-                                                       "बोलिए", "ठीक", "है", "अच्छा", "हम्म", "ओके", "येस"}
-    for b in _BUNDLES.values():
-        for key in ("yes_words", "no_words", "dont_know_words", "go_ahead_words_for_shop_check_and_permission_only",
-                    "ambiguous_with_no"):
-            for w in b.get(key, []):
-                words |= set(w.lower().split())
-        for w in b.get("number_words", {}):
-            words |= set(w.lower().split())
-    return frozenset(words)
-
-
-_ANSWER_WORDS = _answer_words()
-
-
-def answer_only(text: str) -> bool:
-    """The reply is only yes / no / go-ahead / number words ("हो बोलो", "హా సరే", "ok 12"), in any script:
-    it says nothing about which language the retailer speaks."""
-    toks = re.findall(r"[^\s,.?!।|]+", (text or "").lower())
-    dev = re.findall(r"[^\s,.?!।|]+", language.to_devanagari(text or "").lower())
-    return bool(toks) and all(t.isdigit() or t in _ANSWER_WORDS or d in _ANSWER_WORDS for t, d in zip(toks, dev))
-
-
-def resolve_language(text: str, current: str, preferred: str, stt_language: str | None = None,
-                     confidence: float | None = None, prev_english: bool = False, shop_name: str = "",
-                     state: dict | None = None) -> str:
-    """The language to REPLY in, decided in code every turn (Marathi voice call, 10 Dec: "हो बोलो" came back
-    as "હો બોલો" tagged Gujarati at 0.65 and the whole call switched to Gujarati). First rule that applies wins:
-    1. an explicit switch phrase (any line file's switch_phrases, "Can you talk in English?") -> switch now;
-    2. STT confidence < 0.8 -> no switch;
-    3. a reply of <= 3 words, or one made only of yes / no / go-ahead / number words -> no switch;
-    4. a language outside {preferred, Hindi, English} needs an explicit switch phrase: script or tag alone never;
-    5. otherwise switch only after 2 consecutive confident turns in the new language (state["pending"]).
-    The turn's language itself comes from _language_candidate (script, STT tag, romanised words, English words).
-    state: the agent's per-call dict; without it (a single typed line) only rule 1 can switch.
-    Words are still interpreted in every language when the call does not switch (tools._YES / _GO_AHEAD)."""
-    t = text or ""
-    st = state if state is not None else {}
-    asked = language.requested_language(t)
-    if asked:
-        st["pending"] = None
-        return asked
-    if confidence is not None and confidence < config.SWITCH_MIN_CONFIDENCE:
-        st["pending"] = None
-        return current
-    words = re.findall(r"[^\s,.?!।|]+", t)
-    if len(words) <= 3 or answer_only(t):
-        st["pending"] = None
-        return current
-    cand = _language_candidate(t, current, preferred, stt_language, shop_name)
-    if cand == current or cand not in {preferred, "Hindi", "English"} or cand not in config.allowed_languages():
-        st["pending"] = None
-        return current
-    if st.get("pending") == cand:
-        st["pending"] = None
-        return cand
-    st["pending"] = cand
-    return current
-
-
-def _language_candidate(t: str, current: str, preferred: str, stt_language: str | None, shop_name: str) -> str:
-    """Which language this (long, confident) turn is in: Devanagari -> Hindi, or Marathi if STT says so;
-    another Indian script -> that language (Bengali script: Assamese letters/tag); Latin -> romanised
-    Hindi / Marathi / Telugu, or English with 3+ real English words (not store, brand, unit or number words)."""
-    enabled = config.allowed_languages()
-    tag = speech_name(stt_language)
-    english = real_english_words(t, shop_name)
-    script = language.dominant_indic_script(t)
-    indic_words = len(re.findall(rf"[{language.INDIC}]+", t))
-    if script and indic_words >= len(english):
-        if script == "Hindi":                                          # Devanagari
-            if tag in ("Hindi", "Marathi") and tag in enabled:
-                return tag
-            return language.devanagari_language(current, preferred) if tag is None else "Hindi"
-        if script == "Bengali":
-            return language.bengali_script_language(t, tag, current)
-        return script
-    latin = [w.lower() for w in re.findall(r"[A-Za-z]+", t)]
-    hits = sum(w in language.HINGLISH for w in latin)
-    mr_hits = sum(w in language._mr_roman_words() for w in latin) if "Marathi" in enabled else 0
-    te_hits = sum(w in language._te_roman_words() for w in latin) if "Telugu" in enabled else 0
-    if "Telugu" in enabled and te_hits >= 2:
-        return "Telugu"
-    if mr_hits >= 2 and "Marathi" in enabled:
-        return "Marathi"
-    if hits >= 2:
-        return language.devanagari_language(current, preferred)
-    if len(english) >= 3:
-        return "English"
-    return current
-
-
-def is_english_reply(text: str, shop_name: str = "") -> bool:
-    """For the "two English replies in a row" rule: Latin only, 2+ real English words, no romanised Hindi."""
-    latin = [w.lower() for w in re.findall(r"[A-Za-z]+", text or "")]
-    return (not language.dominant_indic_script(text) and len(real_english_words(text, shop_name)) >= 2
-            and sum(w in language.HINGLISH for w in latin) < 2)
+def resolve_language(text: str, current: str, preferred: str = "", stt_language: str | None = None,
+                     confidence: float | None = None, *_, **__) -> str:
+    """Language = the retailer's preferred language (from the data); it changes ONLY on an explicit request:
+    any line file's switch phrases, or a language name with a request cue ("English mein bolo",
+    "speak in English", "मराठीत बोला", "telugulo matladandi"). The STT tag, confidence, script and the
+    number of turns never switch it (a Marathi "हो बोलो" heard as Gujarati switched a whole call, 10 Dec).
+    stt_language / confidence are accepted for logging callers and ignored here."""
+    return language.requested_language(text or "") or current
 
 
 OPENING_USER_TURN = "(The call connects. The retailer picks up and says: \"Hello?\")"
@@ -467,10 +340,8 @@ class Agent:
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "llm_calls": 0, "llm_usd": 0.0, "models": {}}
         self.on_event: Callable[[dict], None] | None = None  # UI hook (M4)
         self._last_spoken: str | None = None
-        self._prev_english = False          # last retailer turn was an English reply (two-in-a-row rule)
         self._discount_refused_last_turn = False
         self._rewrites_this_turn = 0
-        self._lang_state: dict = {}          # pending language switch (2 confident turns), see resolve_language
         self.margin_said = False
 
     @property
@@ -519,13 +390,12 @@ class Agent:
         s.number_needs_confirming = None
         # lang (from a typed test) wins; otherwise the rules in resolve_language() decide, in code.
         if retailer_text != OPENING_USER_TURN:
-            shop = s.store.retailer(s.retailer_id)["Retailer_Name"]
-            new_lang = lang or resolve_language(retailer_text, s.language, self.preferred_language, stt_language,
-                                                confidence, self._prev_english, shop, state=self._lang_state)
+            new_lang = lang or resolve_language(retailer_text, s.language, self.preferred_language)
             if new_lang != s.language:
                 s.log("language_switch", frm=s.language, to=new_lang, stt_tag=stt_language)
+            elif stt_language and speech_name(stt_language) != s.language:
+                s.log("stt_tag_ignored", call_language=s.language, stt_tag=stt_language, confidence=confidence)
             s.language = new_lang
-            self._prev_english = is_english_reply(retailer_text, shop)
         elif lang:
             s.language = lang
 

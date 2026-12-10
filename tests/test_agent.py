@@ -260,9 +260,9 @@ def test_reply_language_hint_sent_but_not_stored(oms):
     chat = scripted("जी, कितने पैक?", "Sure, how many pieces?")
     a = Agent("R003", oms, chat=chat)
     a.respond("I want to order Parachute coconut oil 500 ml", stt_language="en-IN", confidence=0.95)
-    assert a.session.language == "Hindi"                              # one confident English turn: not yet
-    a.respond("I need it delivered by tomorrow please", stt_language="en-IN", confidence=0.95)
-    assert a.session.language == "English"                            # two in a row: switch
+    assert a.session.language == "Hindi"                              # English words alone never switch
+    a.respond("Can you speak in English?", stt_language="en-IN", confidence=0.95)
+    assert a.session.language == "English"                            # an explicit request does
     assert "[retailer is speaking English: reply in English]" in chat.seen[1]["messages"][-1]["content"]
     assert all("retailer is speaking" not in str(m.get("content")) for m in a.messages[1:])
 

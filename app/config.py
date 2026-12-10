@@ -74,7 +74,7 @@ MAX_TOOL_ROUNDS = 5  # tool-call rounds allowed per retailer turn before forcing
 STT_PROVIDERS = ["sarvam", "groq_whisper"]        # tried in order
 TTS_PROVIDERS = ["sarvam", "edge"]
 SARVAM_STT_MODEL = "saaras:v4"
-SARVAM_STT_LANGUAGE = "unknown"                 # auto-detect: code decides the reply language (agent.resolve_language)
+# STT is fixed to the call's current language (mr-IN for a Marathi call; the new code after an explicit switch).
 SARVAM_TTS_MODEL = "bulbul:v3"
 SARVAM_TTS_SPEAKER = "priya"                       # female voice for Asha (alternatives: kavya, simran)
 WHISPER_MODEL = "whisper-large-v3-turbo"
@@ -85,8 +85,6 @@ EDGE_VOICES = {"Hindi": "hi-IN-SwaraNeural", "English": "en-IN-NeerjaNeural",
                "Marathi": "mr-IN-AarohiNeural"}   # no edge voice for Odia/Punjabi
 # Below this, a transcript is flagged "[low-confidence transcript]" and the agent must re-ask.
 STT_MIN_CONFIDENCE = 0.45
-# Below this the reply language never switches (a Marathi "हो बोलो" came back as Gujarati at 0.65).
-SWITCH_MIN_CONFIDENCE = 0.8
 # Brand names primed into Whisper (Sarvam: fuzzy SKU search catches misspellings instead).
 STT_VOCAB = "Marico, Parachute, Saffola, Saffola Gold, Saffola Oats, Livon, Set Wet, Nihar, Asha"
 

@@ -146,16 +146,6 @@ def dominant_indic_script(text: str) -> str | None:
 _ASSAMESE_ONLY = re.compile(r"[\u09F0\u09F1]")      # ৰ ৱ: letters Assamese has and Bengali does not
 
 
-def bengali_script_language(text: str, tag: str | None, current: str) -> str:
-    """Bengali script is shared by Bengali and Assamese: Assamese-only letters or an as-IN tag decide."""
-    on = config.allowed_languages()
-    if "Assamese" in on and (_ASSAMESE_ONLY.search(text or "") or tag == "Assamese"):
-        return "Assamese"
-    if tag == "Bengali" or current not in ("Bengali", "Assamese"):
-        return "Bengali" if "Bengali" in on else current
-    return current if current in on else "Bengali"
-
-
 def language_for(text: str, call_language: str = "Hindi") -> str:
     """Voice for a reply, from its SCRIPT: Telugu script -> Telugu, Tamil -> Tamil, ...; Devanagari ->
     Hindi, or Marathi if the call is in Marathi; Latin only (brand names count as Latin) -> English."""
@@ -264,7 +254,10 @@ _SWITCH_CUE = re.compile(
     r"language|bhasha|aati|aata|know)\b|"
     r"इन|में|मध्ये|मधे|बात|बोल|टॉक|स्पीक|प्लीज|कीजिए|करो|लो|भाषा|आती|आता|"
     r"లో|మాట్లాడ|చెప్ప|பேசு|சொல்லு|ல்ல|ಮಾತಾಡ|ಮಾತನಾಡ|ದಲ್ಲಿ|ಹೇಳಿ|സംസാരി|ത്തിൽ|പറയ|માં|બોલો|વાત|"
-    r"বলুন|বলো|কথা|য়|ରେ|କୁହ|କଥା|ਵਿੱਚ|ਬੋਲੋ|ਗੱਲ", re.I)
+    r"বলুন|বলো|কথা|য়|ରେ|କୁହ|କଥା|ਵਿੱਚ|ਬੋਲੋ|ਗੱਲ|"
+    # "speak / talk / in / please" as call-language STT writes them (live check, 10 Dec)
+    r"స్పీక్|టాక్|ఇన్|ప్లీజ్|ஸ்பீக்|டாக்|இன்|ப்ளீஸ்|ಸ್ಪೀಕ್|ಟಾಕ್|ಇನ್|ಪ್ಲೀಸ್|സ്പീക്ക്|ടോക്ക്|ഇൻ|പ്ലീസ്|"
+    r"સ્પીક|ટોક|ટૉક|ઇન|પ્લીઝ|স্পিক|টক|ইন|প্লিজ|ସ୍ପିକ|ଟକ|ଇନ|ପ୍ଲିଜ|ਸਪੀਕ|ਟਾਕ|ਇਨ|ਪਲੀਜ਼", re.I)
 # "English nahi aati", "I don't speak Hindi", "इंग्लिश नहीं", "telugu raadu": not a request for that language.
 _NEG_WORDS = ["नहीं", "नही", "नको", "नाही", "రాదు", "వద్దు", "தெரியாது", "வேண்டாம்", "ಬರಲ್ಲ", "ಬೇಡ", "അറിയില്ല",
               "വേണ്ട", "નથી", "না", "ନାହିଁ", "ନା", "ਨਹੀਂ"]
@@ -322,17 +315,6 @@ def reply_language(text: str, current: str, call_language: str, stt_language: st
     """Typed-text entry point to agent.resolve_language() (the rules live there)."""
     from app.agent import resolve_language
     return resolve_language(text, current, call_language, stt_language=stt_language, confidence=confidence)
-
-
-def devanagari_language(current: str, call_language: str) -> str:
-    """Hindi or Marathi for a Devanagari / Hinglish turn with no STT tag (typed text): the current one if
-    the call is already in one of them, else the preferred one."""
-    mr_on = "Marathi" in config.allowed_languages()
-    if current in ("Hindi", "Marathi"):
-        return current if (current == "Hindi" or mr_on) else "Hindi"
-    if call_language == "Marathi" and mr_on:
-        return "Marathi"
-    return "Hindi"
 
 
 _SCRIPT_NAME = {"Hindi": "Devanagari", "Marathi": "Devanagari", "Bengali": "Bengali", "Assamese": "Assamese (Bengali-Assamese)", "Punjabi": "Gurmukhi",

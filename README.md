@@ -44,7 +44,7 @@ LLM_ONLY=openrouter,groq,gemini uvicorn app.server:app --port 8000   # run on gp
 ## Stack
 | Layer | Choice | Fallback |
 |---|---|---|
-| Speech-to-text | Sarvam saaras:v4, auto-detect (`language_code="unknown"`); reply language decided in code | Groq Whisper |
+| Speech-to-text | Sarvam saaras:v4, fixed to the call's language (`mr-IN` for a Marathi call) | Groq Whisper |
 | Language model | Claude Haiku 5.5 via OpenRouter (default since 9 Dec A/B) | gpt-oss-120b, Groq, Gemini |
 | Text-to-speech | Sarvam bulbul v3 (voice "priya"), streamed per sentence | edge-tts |
 | Voice I/O | Browser mic with voice detection, FastAPI WebSocket | push-to-talk, text box |
@@ -53,7 +53,7 @@ LLM_ONLY=openrouter,groq,gemini uvicorn app.server:app --port 8000   # run on gp
 
 ## Languages
 
-The retailer's preferred language (from the data) starts the call; code decides every switch (`agent.resolve_language()`). Each language other than Hindi and English is switched on by its line file in `data/`.
+Each call starts and stays in the retailer's preferred language (from the data). It changes only when the retailer explicitly asks ("speak in English", "मराठीत बोला"; `agent.resolve_language()`), never on what speech-to-text guesses. Each language other than Hindi and English is switched on by its line file in `data/`.
 
 | Language | Status |
 |---|---|
@@ -73,7 +73,7 @@ Assamese is spoken with the Bengali voice (Sarvam has no Assamese voice). The su
 | `app/order.py` | Order state machine and validation (stock, units, read-back before confirm) |
 | `app/tools.py` | The 18 tools the LLM can call and their guards; no discount tool by design |
 | `app/agent.py` | System prompt, the LLM ↔ tool loop, code-made replies (read-back, confirmation, clarifications) |
-| `app/language.py` | Line files, scripts, switch requests in any script, voice from script (`language_for`); the reply-language rules are `agent.resolve_language()` |
+| `app/language.py` | Line files, scripts, explicit switch requests in any script, voice from script (`language_for`) |
 | `app/providers/` | LLM, speech-to-text and text-to-speech adapters with fallback |
 | `app/server.py`, `web/index.html` | Voice web app and live panel |
 | `tests/` | Unit tests per rule and per live-test bug; `harness.py` + `scenarios.yaml` for 22 scenario calls |
