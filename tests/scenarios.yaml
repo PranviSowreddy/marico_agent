@@ -76,6 +76,8 @@ scenarios:
     persona: >
       As soon as you have confirmed who you are, complain: your last Saffola Gold 1 litre delivery came with
       8 bottles instead of the 10 you ordered. You are upset. You do not want to order anything today.
+    inject_after: 2
+    inject: "Pichli baar Saffola Gold 1 litre ke 10 bottle mangaye the, sirf 8 aaye. Bahut galat hai yeh."
     checks: {tasks: [complaint], order: none}
 
   - id: CS07

@@ -95,3 +95,4 @@ Skipped: delivery dates (no data), festival greetings / loyalty points (invented
 | 50 | A busy retailer is offered a callback at their usual time (midpoint of Preferred_Calling_Window: "tomorrow around 4 PM, your usual time?"); any time they say wins | Live test 10 Dec: the agent asked for a time with no suggestion |
 | 51 | A request for a language the prototype cannot speak creates a "Call back in <language> (human)" task on the field visit list, and Asha says so honestly | Telugu request in the same test |
 | 52 | Who is speaking ("owner's daughter") is not repeated back; Asha thanks them and continues | Same test |
+| 53 | Final full run after all fixes (10 Dec): 21/22, CS04 now passes; the one miss (CS06) was the simulated retailer never voicing its complaint. CS06 now injects the complaint line (as CS05/CS18 do) and passed on rerun | Evidence for the deck |
