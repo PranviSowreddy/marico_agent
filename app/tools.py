@@ -109,7 +109,7 @@ _NUM_MAP = {k.lower(): str(v) for k, v in
              **_EN_NUMBERS}.items()}
 _NUM_PATTERN = "|".join(re.escape(k) for k in sorted(_NUM_MAP, key=len, reverse=True))
 
-_ID_YES = re.compile(r"\b(haan|han|haa|haanji|yes|yeah|yep|sahi|bilkul|correct|right|ji haan|ji ha|ha ji|pakka|"
+_ID_YES_RE = re.compile(r"\b(haan|han|haa|haanji|yes|yeah|yep|sahi|bilkul|correct|right|ji haan|ji ha|ha ji|pakka|"
                      r"pakki|theek|thik|haan bolo|bolo ji|boliye|bol raha|bol rahi|bol rahe|main hi|hum hi|speaking|"
                      r"avunu|avnu|sare|aamaam|aamam|aama|sari|howdu|houdu|cheppandi|sollunga|heli|bola)\b|"
                      + _WB_L + r"(" + _MR_YES_EXTRA + r"|" + _TE_YES_EXTRA + r"|" + _TE_GO_AHEAD + r"|हा|बोला|येस|यस)" + _WB_R + r"|"
@@ -118,8 +118,28 @@ _ID_YES = re.compile(r"\b(haan|han|haa|haanji|yes|yeah|yep|sahi|bilkul|correct|r
                      r"^\W*(ho|हो|हो जी|ho ji)\W*$|"
                      r"^\s*(जी|ji)\W*$", re.I)
 
-_GO_AHEAD = re.compile(_WB_L + r"(" + _TE_GO_AHEAD + r")" + _WB_R, re.I)
-_DONT_KNOW = re.compile(_WB_L + r"(" + _DONT_KNOW_EXTRA + r")" + _WB_R, re.I)
+_GO_AHEAD_RE = re.compile(_WB_L + r"(" + _TE_GO_AHEAD + r"|हो बोला|हो बोलो|हां बोलो|हाँ बोलो|बोलो|बोला|बोलिए|"
+                          r"ho bola|ho bolo|haan bolo)" + _WB_R, re.I)
+_DONT_KNOW_RE = re.compile(_WB_L + r"(" + _DONT_KNOW_EXTRA + r")" + _WB_R, re.I)
+
+
+class _AnyScript:
+    """pattern.search(text), and if nothing matched, the same text mapped to Devanagari: STT sometimes writes
+    Hindi / Marathi in another script ("हो बोलो" heard as Gujarati "હો બોલો"), and the words still count."""
+    def __init__(self, pattern):
+        self.pattern = pattern
+
+    def search(self, text: str | None):
+        t = text or ""
+        m = self.pattern.search(t)
+        if m or not re.search(r"[\u0980-\u0D7F]", t):
+            return m
+        return self.pattern.search(language.to_devanagari(t))
+
+
+_GO_AHEAD = _AnyScript(_GO_AHEAD_RE)
+_ID_YES = _AnyScript(re.compile(_ID_YES_RE.pattern + r"|" + _GO_AHEAD_RE.pattern, re.I))   # a go-ahead confirms the shop
+_DONT_KNOW = _AnyScript(_DONT_KNOW_RE)
 
 
 def _shop_confirmed(s: CallSession) -> bool:
@@ -262,7 +282,7 @@ def _order_op(s: CallSession, fn, *args) -> dict:
         return e.as_dict()
 
 
-_YES = re.compile(r"\b(haan|han|haa|ha|ji|yes|yeah|ok|okay|theek|thik|chalega|bhej|bhejo|bhejiye|de|do|dedo|"
+_YES_RE = re.compile(r"\b(haan|han|haa|ha|ji|yes|yeah|ok|okay|theek|thik|chalega|bhej|bhejo|bhejiye|de|do|dedo|"
                   r"daal|daalo|dal|add|kar|karo|lagao|laga|sure|done|dono|sab|wahi|same|please|zaroor|"
                   r"avunu|avnu|sare|aamaam|aamam|sari|howdu|houdu)\b|"
                   + _WB_L + r"(" + _MR_YES_EXTRA + r"|" + _TE_YES_EXTRA + r"|येस|यस|ओके|ओक)" + _WB_R + r"|"
@@ -277,6 +297,9 @@ _NO_PLAIN = re.compile(r"\b(nahi|nahin|nai|na|no|mat|not|don't|dont|ledu|vaddu|n
 _NO_START = re.compile(r"^\W*(" + "|".join(_NO_CAUTION) + r")" + _WB_R, re.I)
 
 
+_YES = _AnyScript(_YES_RE)
+
+
 class _NoMatcher:
     """_NO.search(text): a clear "no". Caution words count only at the start of a reply of at most 4 words."""
     def search(self, text: str | None):
@@ -284,7 +307,7 @@ class _NoMatcher:
         return _NO_PLAIN.search(t) or (_NO_START.search(t) if len(t.split()) <= 4 else None)
 
 
-_NO = _NoMatcher()
+_NO = _AnyScript(_NoMatcher())
 
 
 def _has_digits(text: str) -> bool:

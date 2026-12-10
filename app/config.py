@@ -85,6 +85,8 @@ EDGE_VOICES = {"Hindi": "hi-IN-SwaraNeural", "English": "en-IN-NeerjaNeural",
                "Marathi": "mr-IN-AarohiNeural"}   # no edge voice for Odia/Punjabi
 # Below this, a transcript is flagged "[low-confidence transcript]" and the agent must re-ask.
 STT_MIN_CONFIDENCE = 0.45
+# Below this the reply language never switches (a Marathi "हो बोलो" came back as Gujarati at 0.65).
+SWITCH_MIN_CONFIDENCE = 0.8
 # Brand names primed into Whisper (Sarvam: fuzzy SKU search catches misspellings instead).
 STT_VOCAB = "Marico, Parachute, Saffola, Saffola Gold, Saffola Oats, Livon, Set Wet, Nihar, Asha"
 

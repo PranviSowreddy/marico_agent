@@ -5,7 +5,7 @@ import json
 import pytest
 
 from app import config, language
-from app.agent import Agent, is_english_reply, real_english_words, resolve_language
+from app.agent import Agent, _language_candidate, answer_only, real_english_words, resolve_language
 from app.oms import OMS
 from app.providers import tts
 from app.providers.stt import Transcript
@@ -35,23 +35,6 @@ def test_rule2_unclear_turn_never_switches():
     assert resolve_language("మీకు ఎన్ని కావాలి చెప్పండి", "Hindi", "Hindi", "te-IN", confidence=0.44) == "Hindi"
 
 
-@pytest.mark.parametrize("text,current,tag,expected", [
-    ("हां, कन्फर्म", "Hindi", "mr-IN", "Hindi"),                 # real failure: tagged Marathi, 2 words
-    ("हो", "Marathi", "hi-IN", "Marathi"),                        # 1 word: too short to tell
-    ("मला दहा पॅक पाठवा", "Hindi", "mr-IN", "Marathi"),            # 3+ words tagged Marathi
-    ("हाँ जी बारह पैक भेज दो", "Marathi", "hi-IN", "Hindi"),       # Devanagari tagged Hindi -> Hindi
-    ("हाँ जी बारह पैक भेज दो", "English", "hi-IN", "Hindi"),
-    ("अभी बिज़ी हूँ", "Hindi", "hi-IN", "Hindi"),
-])
-def test_rule3_devanagari(text, current, tag, expected):
-    assert resolve_language(text, current, "Hindi", tag, 0.9) == expected
-
-
-def test_rule4_other_indian_script_is_that_language():
-    assert resolve_language("అవునండి, 12 ప్యాక్లు పంపండి.", "Hindi", "Hindi", "te-IN", 1.0) == "Telugu"
-    assert resolve_language("సరే", "Hindi", "Hindi", "te-IN", 1.0) == "Telugu"
-
-
 @pytest.mark.parametrize("text,expected", [
     ("I'm busy", "Hindi"),                                        # real failure: STT turned "अभी बिज़ी" into this
     ("Yes, National Stores", "Hindi"),                           # real failure: "हाँ नेशनल स्टोर्स"
@@ -59,30 +42,17 @@ def test_rule4_other_indian_script_is_that_language():
     ("2 Box Safola Gold", "Hindi"),                              # brand (misheard), unit, number
     ("that's all", "Hindi"),
     ("yes", "Hindi"),
-    ("Change it to 8 pieces, please", "English"),                # 3+ real English words
+    ("Change it to 8 pieces, please", "Hindi"),                  # 3+ English words, but one turn only
     ("das piece bhej do", "Hindi"),                              # romanised Hindi
 ])
 def test_rule5_latin_needs_three_real_english_words(text, expected):
     assert resolve_language(text, "Hindi", "Hindi", "en-IN", 0.95, shop_name="National Stores") == expected
 
 
-def test_romanised_hindi_in_english_call_switches_to_hindi():
-    assert resolve_language("das piece bhej do", "English", "Hindi", "en-IN", 0.9) == "Hindi"
-
-
 def test_store_brand_unit_and_number_words_are_not_english():
     assert real_english_words("Yes, National Stores", "National Stores") == ["yes"]
     assert real_english_words("2 Box Safola Gold 1 litre, twelve packs") == []
     assert real_english_words("Change it to 8 pieces, please") == ["change", "it", "to", "please"]
-
-
-def test_two_english_replies_in_a_row_switch(oms):
-    a = Agent("R022", oms, chat=scripted("ठीक है जी।", "Sure."))
-    a.respond("sure thing", stt_language="en-IN", confidence=0.9)        # 2 real words: not yet
-    assert a.session.language == "Hindi"
-    a.respond("fine thanks", stt_language="en-IN", confidence=0.9)      # 2 in a row: switch
-    assert a.session.language == "English"
-    assert is_english_reply("fine thanks") and not is_english_reply("yes")
 
 
 def test_switch_is_logged(oms):
@@ -135,7 +105,6 @@ def test_language_is_enabled_by_its_line_file(tmp_path, monkeypatch):
         assert language.requested_unsupported("Tamil mein baat karo") is None
         assert language.requested_language("தமிழ்ல பேசுங்க") == "Tamil"
         assert language.requested_language("Tamil mein baat karo") == "Tamil"
-        assert resolve_language("ஆமாங்க, 12 பேக் அனுப்புங்க", "Hindi", "Hindi", "ta-IN", 1.0) == "Tamil"
     finally:
         language.bundle.cache_clear()
 
@@ -192,18 +161,6 @@ def test_naa_is_never_a_number_word():
     assert agent._bare_number("naa") is None and "naa" not in agent._AMBIGUOUS_NINE_WORDS
 
 
-@pytest.mark.parametrize("text,tag,expected", [
-    ("ಹೌದು, ಹನ್ನೆರಡು ಪ್ಯಾಕ್ ಕಳಿಸಿ", "kn-IN", "Kannada"),
-    ("അതെ, പന്ത്രണ്ട് പാക്ക് അയക്കൂ", "ml-IN", "Malayalam"),
-    ("હા, બાર પેક મોકલો", "gu-IN", "Gujarati"),
-    ("হ্যাঁ, বারো প্যাক পাঠান", "bn-IN", "Bengali"),
-    ("হয়, বাৰটা পেকেট পঠিয়াই দিয়ক", "bn-IN", "Assamese"),          # ৰ: Assamese even if tagged Bengali
-    ("হয়, দহ পেকেট দিয়ক", "as-IN", "Assamese"),
-])
-def test_new_scripts_switch_to_their_language(text, tag, expected):
-    assert resolve_language(text, "Hindi", "Hindi", tag, 1.0) == expected
-
-
 def test_switch_phrases_from_files():
     assert language.requested_language("ಕನ್ನಡದಲ್ಲಿ ಮಾತಾಡಿ") == "Kannada"
     assert language.requested_language("অসমীয়াত কওক") == "Assamese"
@@ -255,3 +212,99 @@ def test_file_greeting_and_read_back_for_a_new_language(oms):
     tools.call_tool(a.session, "add_item", {"sku_id": "P001", "quantity": 10})
     rb = tools.spoken_read_back(a.session, "Kannada")
     assert rb.startswith(kn["readback_intro"]) and "1,760" in rb
+
+
+
+# ---------------------------------------------------------------- 10 Dec (2): stricter switching (Marathi voice call bug)
+def _two_turns(text, current, preferred, tag, conf):
+    st = {}
+    first = resolve_language(text, current, preferred, tag, conf, state=st)
+    second = resolve_language(text, first, preferred, tag, conf, state=st)
+    return first, second
+
+
+def test_marathi_call_gujarati_tag_low_confidence_stays_marathi_and_is_go_ahead(oms):
+    """The bug: "हो बोलो" came back as "હો બોલો" tagged Gujarati at 0.65; the whole call switched to Gujarati."""
+    from app import tools
+    assert resolve_language("હો બોલો", "Marathi", "Marathi", "gu-IN", 0.65, state={}) == "Marathi"
+    assert tools._GO_AHEAD.search("હો બોલો") and tools._ID_YES.search("હો બોલો")      # = Marathi "हो बोला"
+    a = Agent("R069", oms, chat=scripted("धन्यवाद जी!"))                                   # City Kirana Store
+    a.opening()
+    a.respond("હો બોલો", stt_language="gu-IN", confidence=0.65)
+    assert a.session.language == "Marathi" and a.session.identity_verified                # shop confirmed
+
+
+def test_hindi_haan_in_marathi_call_stays_marathi():
+    assert resolve_language("हाँ", "Marathi", "Marathi", "hi-IN", 0.9, state={}) == "Marathi"
+
+
+def test_gujarati_ma_bolo_switches_immediately():
+    assert resolve_language("Gujarati ma bolo", "Marathi", "Marathi", "en-IN", 0.9, state={}) == "Gujarati"
+
+
+def test_two_long_confident_hindi_turns_in_marathi_call_switch():
+    text = "मुझे इस बार पैराशूट के बारह पैक और सफोला के दो पैक भेज दीजिए"
+    assert _two_turns(text, "Marathi", "Marathi", "hi-IN", 0.95) == ("Marathi", "Hindi")
+
+
+def test_one_confident_turn_is_not_enough_and_a_break_resets():
+    st = {}
+    long_hi = "मुझे इस बार पैराशूट के बारह पैक भेज दीजिए"
+    assert resolve_language(long_hi, "Marathi", "Marathi", "hi-IN", 0.95, state=st) == "Marathi"
+    assert resolve_language("हो", "Marathi", "Marathi", "mr-IN", 0.95, state=st) == "Marathi"     # breaks the run
+    assert resolve_language(long_hi, "Marathi", "Marathi", "hi-IN", 0.95, state=st) == "Marathi"  # starts again
+
+
+@pytest.mark.parametrize("text,conf", [
+    ("मुझे इस बार पैराशूट के बारह पैक भेज दीजिए", 0.79),          # long but below 0.8
+    ("Please send twelve packs of Parachute today", 0.5),
+])
+def test_never_switch_below_point_eight(text, conf):
+    assert _two_turns(text, "Marathi", "Marathi", None, conf) == ("Marathi", "Marathi")
+
+
+@pytest.mark.parametrize("text", ["हो", "ok", "హా సరే", "yes 12", "हो बोलो जी", "ಹೌದು ಸರಿ ಹನ್ನೆರಡು"])
+def test_short_or_answer_only_replies_never_switch(text):
+    assert _two_turns(text, "Marathi", "Marathi", "hi-IN", 1.0) == ("Marathi", "Marathi")
+
+
+def test_answer_only_detects_yes_no_number_words_in_any_script():
+    assert answer_only("हो बोलो") and answer_only("હો બોલો") and answer_only("ok 12") and answer_only("ಹೌದು ಸರಿ")
+    assert not answer_only("मुझे बारह पैक भेज दीजिए")
+
+
+@pytest.mark.parametrize("text,tag", [
+    ("అవునండి, పన్నెండు ప్యాక్లు పంపండి ఈరోజే సాయంత్రం లోపల", "te-IN"),
+    ("હા, બાર પેક મોકલો આજે સાંજ સુધીમાં જરૂર", "gu-IN"),
+])
+def test_language_outside_preferred_hindi_english_needs_explicit_phrase(text, tag):
+    assert _two_turns(text, "Marathi", "Marathi", tag, 1.0) == ("Marathi", "Marathi")
+
+
+def test_preferred_language_comes_back_after_two_turns():
+    """A Telugu retailer whose call went to Hindi: two long confident Telugu turns bring it back."""
+    text = "అవునండి, పన్నెండు ప్యాక్లు పంపండి ఈరోజే సాయంత్రం లోపల"
+    assert _two_turns(text, "Hindi", "Telugu", "te-IN", 1.0) == ("Hindi", "Telugu")
+
+
+@pytest.mark.parametrize("text,current,preferred,tag,expected", [
+    ("मला दहा पॅक पाठवा आणि दोन बॉक्स पण", "Hindi", "Marathi", "mr-IN", "Marathi"),
+    ("हाँ जी बारह पैक भेज दो", "Marathi", "Marathi", "hi-IN", "Hindi"),
+    ("ಹೌದು, ಹನ್ನೆರಡು ಪ್ಯಾಕ್ ಕಳಿಸಿ", "Hindi", "Kannada", "kn-IN", "Kannada"),
+    ("હા, બાર પેક મોકલો", "Hindi", "Gujarati", "gu-IN", "Gujarati"),
+    ("হ্যাঁ, বারো প্যাক পাঠান", "Hindi", "Bengali", "bn-IN", "Bengali"),
+    ("হয়, বাৰটা পেকেট পঠিয়াই দিয়ক", "Hindi", "Assamese", "bn-IN", "Assamese"),   # ৰ: Assamese even if tagged Bengali
+    ("Change it to 8 pieces, please", "Hindi", "Hindi", "en-IN", "English"),
+    ("das piece bhej do", "English", "Hindi", "en-IN", "Hindi"),
+])
+def test_language_candidate_per_script(text, current, preferred, tag, expected):
+    """Which language a turn is in (the switch itself still needs the guards above)."""
+    assert _language_candidate(text, current, preferred, tag, "") == expected
+
+
+def test_two_long_english_turns_switch(oms):
+    a = Agent("R022", oms, chat=scripted("ठीक है जी।", "Sure, I'll note that."))
+    a.respond("Please change it to eight pieces instead", stt_language="en-IN", confidence=0.95)
+    assert a.session.language == "Hindi"
+    a.respond("And send the order by tomorrow evening", stt_language="en-IN", confidence=0.95)
+    assert a.session.language == "English"

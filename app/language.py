@@ -108,6 +108,26 @@ _SCRIPTS = [  # (unicode range, language, languages that share the script)
 INDIC = r"\u0900-\u0D7F"
 
 
+_INDIC_BLOCKS = [(0x0980, 0x09FF), (0x0A00, 0x0A7F), (0x0A80, 0x0AFF), (0x0B00, 0x0B7F), (0x0B80, 0x0BFF),
+                 (0x0C00, 0x0C7F), (0x0C80, 0x0CFF), (0x0D00, 0x0D7F)]
+
+
+def to_devanagari(text: str) -> str:
+    """Indian scripts share one parallel Unicode layout, so a Gujarati / Bengali / Telugu... letter maps to the
+    Devanagari letter at the same offset: "હો બોલો" -> "हो बोलो". Used only to INTERPRET short answers
+    (yes / no / go-ahead) heard in the wrong script, never to decide the language."""
+    out = []
+    for ch in text or "":
+        c = ord(ch)
+        for lo, hi in _INDIC_BLOCKS:
+            if lo <= c <= hi:
+                d = 0x0900 + (c - lo)
+                ch = chr(d) if 0x0900 <= d <= 0x097F else ch
+                break
+        out.append(ch)
+    return "".join(out)
+
+
 def script_counts(text: str) -> dict[str, int]:
     """Letters per script: {"Latin": n, "Hindi" (= Devanagari): n, "Tamil": n, ...}; zero counts dropped."""
     t = text or ""

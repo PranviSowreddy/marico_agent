@@ -257,11 +257,13 @@ def test_only_hindi_and_english_come_out(monkeypatch):
 
 
 def test_reply_language_hint_sent_but_not_stored(oms):
-    chat = scripted("Sure, how many pieces?")
+    chat = scripted("जी, कितने पैक?", "Sure, how many pieces?")
     a = Agent("R003", oms, chat=chat)
-    a.respond("I want to order Parachute coconut oil 500 ml")         # 4 real English words: switch
-    assert a.session.language == "English"
-    assert "[retailer is speaking English: reply in English]" in chat.seen[0]["messages"][-1]["content"]
+    a.respond("I want to order Parachute coconut oil 500 ml", stt_language="en-IN", confidence=0.95)
+    assert a.session.language == "Hindi"                              # one confident English turn: not yet
+    a.respond("I need it delivered by tomorrow please", stt_language="en-IN", confidence=0.95)
+    assert a.session.language == "English"                            # two in a row: switch
+    assert "[retailer is speaking English: reply in English]" in chat.seen[1]["messages"][-1]["content"]
     assert all("retailer is speaking" not in str(m.get("content")) for m in a.messages[1:])
 
 
@@ -319,7 +321,8 @@ def test_wrong_language_reply_is_rewritten(oms):
     replies = iter([LLMReply("Parachute 500 ml – 10 units, कुल 1,760 rupees. क्या मैं पुष्टि करूँ?", [], "f", "f"),
                     LLMReply("Parachute 500 ml, 10 units, total 1,760 rupees. Shall I confirm?", [], "f", "f")])
     a = Agent("R003", oms, chat=lambda m, t=None, **_: next(replies))
-    out = a.respond("Yes, that's all, please read it back.")
+    a.session.language = "English"
+    out = a.respond("Yes, please read it back.")
     assert out.startswith("Parachute 500 ml, 10 units") and a.messages[-1]["content"] == out
 
 
@@ -372,10 +375,10 @@ def test_english_with_the_is_english():
 @pytest.mark.parametrize("text,current,expected", [
     ("ok", "Hindi", "Hindi"), ("yes", "Hindi", "Hindi"),                      # short: never switch
     ("Can you talk in English?", "Hindi", "English"),                         # explicit request
-    ("No, sir. Just the 20 Parachute 500 ml, nothing else.", "Hindi", "English"),   # clear full sentence
+    ("No, sir. Just the 20 Parachute 500 ml, nothing else.", "Hindi", "Hindi"),     # one turn never switches
     ("Saffola Gold 1 liter", "Hindi", "Hindi"),                               # product words only
     ("Hindi mein baat karo", "English", "Hindi"),
-    ("हाँ ठीक है, भेज दो", "English", "Hindi"),
+    ("हाँ ठीक है, भेज दो", "English", "English"),                        # one turn never switches
 ])
 def test_reply_language_switches_only_on_clear_signal(text, current, expected):
     from app.language import reply_language
@@ -564,6 +567,7 @@ def test_first_discount_ask_gets_refusal_and_is_logged(oms, ask):
     refusal = "I'm sorry, I can't offer a discount. Prices are fixed by the distributor. I've noted your request."
     ins = call("log_market_insight", kind="discount_request", details=ask)
     a = _verified(oms, [ins], [ins], refusal)
+    a.session.language = "English"
     reply = a.respond(ask)
     assert reply == refusal
     assert not any(e["kind"] == "empty_reply" for e in a.session.events)
@@ -573,6 +577,7 @@ def test_first_discount_ask_gets_refusal_and_is_logged(oms, ask):
 
 def test_discount_logged_in_code_when_model_skips_tool(oms):
     a = _verified(oms, "Sorry, prices are fixed by the distributor, so I can't give a discount. I've noted it.")
+    a.session.language = "English"
     a.respond("I want 5% discount on product.")
     assert [i["kind"] for i in oms.insights(a.session.call_id)] == ["discount_request"]
 
@@ -581,6 +586,7 @@ def test_internal_error_never_spoken(oms):
     leaked = ("I'm sorry, I can't offer a discount. Prices are fixed by the distributor. I've tried to note your "
               "request, but the system isn't accepting it right now. Is there anything else you'd like to add?")
     a = _verified(oms, leaked)
+    a.session.language = "English"
     reply = a.respond("I want 5% discount on product.")
     assert "system" not in reply.lower() and reply.startswith("I'm sorry, I can't offer a discount.")
     assert reply.endswith("anything else you'd like to add?")
@@ -589,6 +595,7 @@ def test_internal_error_never_spoken(oms):
 def test_name_from_transcript_not_used(oms):
     """'I am owner's son' was heard as 'Honour Sun'; the agent then said 'Honour ji'. Only 'ji'."""
     a = _verified(oms, "Okay Honour ji, last time you took 15 packs. Shall I send 13?")
+    a.session.language = "English"
     reply = a.respond("I am Honour Sun.")
     assert "Honour" not in reply and reply.startswith("Okay ji,")
     b = _verified(oms, "ठीक है जी, धन्यवाद जी।")
@@ -627,9 +634,9 @@ def test_regional_no_blocks_and_declines_suggestion(oms, heard):
 
 
 def test_wrong_number_is_not_a_complaint(oms):
-    a = Agent("R003", oms, chat=scripted("Sorry for the trouble, thank you."))
+    a = Agent("R003", oms, chat=scripted("माफ़ कीजिए जी, धन्यवाद।"))
     a.opening()
-    a.respond("Sorry, wrong number.")                                    # 3 real English words: English
+    a.respond("Sorry, wrong number.")                                    # one turn: stays Hindi
     assert not any(e["kind"] in ("complaint", "complaint_auto_logged") for e in a.session.events)
     assert not [t for t in oms.tasks(a.session.call_id) if t["kind"] == "complaint"]
 
@@ -712,6 +719,7 @@ def test_telugu_handoff_avunu_cheppandi_then_telugulo_matladandi(oms, monkeypatc
 def test_role_not_echoed_back(oms):
     a = _verified(oms, "Thank you ji. I'm talking with the owner's daughter. Last time 15 packs of Saffola Oats. "
                        "Shall I send 13?")
+    a.session.language = "English"
     reply = a.respond("I am the owner's daughter")
     assert "daughter" not in reply and reply.startswith("Thank you ji.") and reply.endswith("Shall I send 13?")
 
