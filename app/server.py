@@ -83,7 +83,7 @@ def split_sentences(text: str, min_len: int = 25) -> list[str]:
             raw.append(piece)
     out: list[str] = []
     for s in raw:
-        if out and (len(out[-1]) < min_len or len(s) < 8):
+        if out and (len(out[-1]) < min_len or (len(s) < 8 and not s.endswith("?"))):
             out[-1] = f"{out[-1]} {s}"
         else:
             out.append(s)

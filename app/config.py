@@ -75,8 +75,10 @@ STT_PROVIDERS = ["sarvam", "groq_whisper"]        # tried in order
 TTS_PROVIDERS = ["sarvam", "edge"]
 SARVAM_STT_MODEL = "saaras:v4"
 # STT is fixed to the call's current language (mr-IN for a Marathi call; the new code after an explicit switch).
-SARVAM_TTS_MODEL = "bulbul:v3"
-SARVAM_TTS_SPEAKER = "priya"                       # female voice for Asha (alternatives: kavya, simran)
+SARVAM_TTS_MODEL = "bulbul:v2"
+SARVAM_TTS_SPEAKER = "anushka"                     # female voice for bulbul:v2 (v3 uses "priya" at 2x cost)
+TTS_DISK_CACHE = True
+TTS_CACHE_DIR = ROOT / "data" / "tts_cache"
 WHISPER_MODEL = "whisper-large-v3-turbo"
 EDGE_VOICES = {"Hindi": "hi-IN-SwaraNeural", "English": "en-IN-NeerjaNeural",
                "Tamil": "ta-IN-PallaviNeural", "Telugu": "te-IN-ShrutiNeural",
@@ -99,7 +101,7 @@ LLM_PRICES_USD_PER_M = {              # (input, output), OpenRouter list prices 
     "openai/gpt-oss-20b": (0.0, 0.0), "gemini-3.5-flash-lite": (0.0, 0.0),   # free tiers
 }
 STT_INR_PER_MIN = 0.50            # Sarvam STT Rs 30 per audio hour (verified 7 Dec 2026)
-TTS_INR_PER_1K_CHARS = 3.00       # Sarvam Bulbul v3 Rs 30 per 10K characters (v2 was Rs 15; we run v3)
+TTS_INR_PER_1K_CHARS = 1.50       # Sarvam Bulbul v2 Rs 15 per 10K characters (half the price of v3 at Rs 30)
 # ASSUMPTION: Rs 20k salary x 1.5 overhead = Rs 30k/month / ~1,900 calls a month = about Rs 15 per call.
 HUMAN_TELECALLER_INR_PER_CALL = 15.0
 

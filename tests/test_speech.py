@@ -44,6 +44,25 @@ def test_sentence_split():
     assert split_sentences("नमस्ते जी, मैं Asha हूँ। मैं आपका ऑर्डर लेने के लिए कॉल कर रही हूँ।") == \
         ["नमस्ते जी, मैं Asha हूँ। मैं आपका ऑर्डर लेने के लिए कॉल कर रही हूँ।"]   # short first part merged
     assert len(split_sentences("Your order is Parachute 500 ml, 10 pieces, total 1,760 rupees. Shall I confirm this order now?")) == 2
+    assert split_sentences("Parachute Coconut Oil 500 ml के 12 पैक जोड़ दिए। और कुछ?") == \
+        ["Parachute Coconut Oil 500 ml के 12 पैक जोड़ दिए।", "और कुछ?"]       # keep short follow-up cacheable
+
+
+def test_tts_disk_cache_survives_memory_clear(tmp_path, monkeypatch):
+    from app import config
+    monkeypatch.setattr(config, "TTS_CACHE_DIR", tmp_path)
+    monkeypatch.setattr(config, "TTS_DISK_CACHE", True)
+    calls = []
+    def fake_sarvam(text, lang):
+        calls.append(text)
+        return b"wav-bytes", "audio/wav"
+    monkeypatch.setattr(tts, "_sarvam", fake_sarvam)
+    monkeypatch.setitem(tts._PROVIDERS, "sarvam", fake_sarvam)
+    tts._CACHE.clear()
+    a = tts.speak("और कुछ?", "Hindi")
+    tts._CACHE.clear()
+    b = tts.speak("और कुछ?", "Hindi")
+    assert len(calls) == 1 and b.audio == a.audio and b.characters == 0 and "cached" in b.provider
 
 
 def test_sarvam_fixed_to_the_call_language():

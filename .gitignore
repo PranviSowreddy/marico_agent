@@ -8,4 +8,6 @@ call_queue.csv
 harness_results/
 oms.backup-*.sqlite3
 .DS_Store
+data/tts_cache/
 .DS_Store
+data/tts_cache/

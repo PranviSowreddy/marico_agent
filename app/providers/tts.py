@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import os
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import httpx
 from dotenv import load_dotenv
@@ -75,14 +77,42 @@ _PROVIDERS = {"sarvam": _sarvam, "edge": _edge}
 _CACHE: dict[tuple[str, str], Speech] = {}   # greeting, "please repeat", closings recur on every call
 
 
+def _disk_path(text: str, language: str, ext: str = "wav") -> Path:
+    h = hashlib.sha1(f"{config.SARVAM_TTS_MODEL}:{config.SARVAM_TTS_SPEAKER}:{language}:{text}".encode()).hexdigest()
+    return config.TTS_CACHE_DIR / f"{h}.{ext}"
+
+
+def _disk_get(text: str, language: str) -> Speech | None:
+    if not config.TTS_DISK_CACHE or _PROVIDERS.get("sarvam") is not _sarvam:
+        return None
+    for ext, mime in (("wav", "audio/wav"), ("mp3", "audio/mpeg")):
+        p = _disk_path(text, language, ext)
+        if p.exists():
+            return Speech(p.read_bytes(), mime, "disk (cached)", 0.0, 0)
+    return None
+
+
+def _disk_put(text: str, language: str, sp: Speech) -> None:
+    if not config.TTS_DISK_CACHE or _PROVIDERS.get("sarvam") is not _sarvam:
+        return
+    ext = "mp3" if "mpeg" in sp.mime else "wav"
+    config.TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    _disk_path(text, language, ext).write_bytes(sp.audio)
+
+
 def speak(text: str, language: str = "Hindi") -> Speech:
     key = (text, language)
     if key in _CACHE:
         c = _CACHE[key]
         return Speech(c.audio, c.mime, c.provider + " (cached)", 0.0, 0)   # 0 chars: nothing billed
+    if (disk := _disk_get(text, language)) is not None:
+        if len(_CACHE) < 500:
+            _CACHE[key] = disk
+        return disk
     sp = _speak(text, language)
     if len(_CACHE) < 500:
         _CACHE[key] = sp
+    _disk_put(text, language, sp)
     return sp
 
 

@@ -17,7 +17,7 @@ cd marico-agent
 uv venv --python 3.12 .venv && source .venv/bin/activate
 uv pip install -r requirements.txt
 cp .env.example .env          # add OPENROUTER_API_KEY and SARVAM_API_KEY (GROQ/GEMINI optional fallbacks)
-python -m pytest -q           # 426 tests, no network
+python -m pytest -q           # 427 tests, no network
 uvicorn app.server:app --port 8000 --reload   # open http://localhost:8000 in Chrome, allow the mic
 ```
 Tabs: **Call** · **Today's call queue** · **Distributor alerts** (stock-out early warning) · **Visit list** (field follow-ups).
@@ -46,7 +46,7 @@ LLM_ONLY=openrouter,groq,gemini uvicorn app.server:app --port 8000   # run on gp
 |---|---|---|
 | Speech-to-text | Sarvam saaras:v4, fixed to the call's language (`mr-IN` for a Marathi call) | Groq Whisper |
 | Language model | Claude Haiku 5.5 via OpenRouter (default since 9 Dec A/B) | gpt-oss-120b, Groq, Gemini |
-| Text-to-speech | Sarvam bulbul v3 (voice "priya"), streamed per sentence | edge-tts |
+| Text-to-speech | Sarvam bulbul v2 (voice "anushka"), streamed + disk-cached | edge-tts |
 | Voice I/O | Browser mic with voice detection, FastAPI WebSocket | push-to-talk, text box |
 | Data | Excel workbook loaded in memory (`app/data.py`) | swap for a DB/DMS behind the same module |
 | Order record | JSON in SQLite (`app/oms.py`), same payload a DMS API would get | |
@@ -103,6 +103,6 @@ Saffola Gold" is ambiguous; 16 product-distributor pairs are out of stock.
 - Languages: Hindi and English are built in; every other language is on because its line file exists in `data/<language>_lines.json`. Lines in languages marked **beta** were not yet checked by a native speaker.
 - Stock is a snapshot; nothing is reserved. SQLite resets are fine for a demo.
 - The human cost (₹15 per call) is an assumption: ₹20k salary × 1.5 overhead ÷ about 1,900 calls a month.
-- Full AI call cost (STT + TTS + LLM): ~₹8.6 per measured call (LLM-only: ₹2.16 on Haiku); telephony per-minute and TRAI DLT/compliance costs are not included.
-- Speech prices: Sarvam list prices verified 7 Dec 2026 (STT ₹30/hour; Bulbul v3 ₹30 per 10K characters).
+- Full AI call cost (STT + TTS + LLM): ~₹5.6 per measured long call (~₹5.2 with disk TTS cache; ₹2.05 avg across 21 live voice calls; LLM-only: ₹2.16 on Haiku); telephony per-minute and TRAI DLT/compliance costs are not included.
+- Speech prices: Sarvam list prices verified 7 Dec 2026 (STT ₹30/hour; Bulbul v2 ₹15 per 10K characters; v3 was ₹30).
 - The scenario harness uses an LLM as the retailer; real retailers will behave differently.
