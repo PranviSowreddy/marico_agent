@@ -609,6 +609,19 @@ def test_regional_yes_accepts_proposed_quantity(oms, heard):
     assert tools._YES.search(heard) and not tools._NO.search(heard)
 
 
+@pytest.mark.parametrize("heard", ["ledu", "vaddu", "nako", "illai", "vendam", "beda"])
+def test_regional_no_blocks_and_declines_suggestion(oms, heard):
+    from app import tools
+    a = _verified(oms, "ठीक है जी।")
+    a._last_spoken = "पिछली बार आपने Parachute Coconut Oil 500 ml के 10 पैक लिए थे, भेज दूँ?"
+    a.session.last_agent_text = a._last_spoken
+    a.session.last_retailer_text = heard
+    assert tools._NO.search(heard)
+    assert not tools._requested(a.session, "P001")
+    a.respond(heard)
+    assert "P001" in a.session.declined
+
+
 def test_wrong_number_is_not_a_complaint(oms):
     a = Agent("R003", oms, chat=scripted("माफ़ कीजिए जी, धन्यवाद।"))
     a.opening()
@@ -653,6 +666,7 @@ def test_busy_turn_note_proposes_usual_time(oms):
 
 @pytest.mark.parametrize("text,lang", [("Telugu lo matladandi, Telugu mein baat karo", "Telugu"),
                                        ("Can you speak Tamil?", "Tamil"), ("कन्नड़ में बात कीजिए", "Kannada"),
+                                       ("తెలుగులో మాట్లాడండి", "Telugu"), ("தமிழில் பேசுங்கள்", "Tamil"),
                                        ("Parachute 10 bhejo", None), ("haan bolo", None)])
 def test_unsupported_language_request_detected(text, lang):
     from app.language import requested_unsupported
@@ -661,12 +675,32 @@ def test_unsupported_language_request_detected(text, lang):
 
 def test_unsupported_language_creates_human_callback_on_visit_list(oms):
     from app.insights import visit_list
-    a = _verified(oms, "Sorry ji, I can speak only Hindi or English for now. A colleague will call you in Telugu.")
-    a.respond("Can you speak Telugu?")
+    a = _verified(oms)
+    reply = a.respond("Can you speak Telugu?")
     tasks = [t for t in oms.tasks(a.session.call_id) if t["kind"] == "language_callback"]
     assert len(tasks) == 1 and tasks[0]["language"] == "Telugu"
-    assert "honestly" in a.chat.seen[-1]["messages"][-1]["content"]
+    assert ("Sorry" in reply or "माफ़" in reply) and ("Telugu" in reply or "तेलुगु" in reply)
+    assert "?" not in reply and a.ended and a.session.outcome == "CALLBACK"
     row = [v for v in visit_list(oms) if v["retailer_id"] == "R003"][0]
+    assert "Call back in Telugu (human)" in row["reasons"]
+
+
+def test_telugu_handoff_avunu_cheppandi_then_telugulo_matladandi(oms):
+    """Live bug (CALL-551d0927): R034 confirms with 'Avunu cheppandi', then asks 'Telugulo matladandi'.
+    Must apologise once, promise a Telugu colleague, log the visit-list task, and end politely without
+    asking further questions in English."""
+    from app.insights import visit_list
+    a = Agent("R034", oms, chat=scripted("Thank you! Calling to take your regular order. Is now a good time?"))
+    a.opening()
+    a.respond("Avunu cheppandi")
+    assert a.session.identity_verified
+    calls_before = a.usage["llm_calls"]
+    reply = a.respond("Telugulo matladandi")
+    assert a.usage["llm_calls"] == calls_before                                  # handled in code, no LLM nag
+    assert "Sorry" in reply and "Telugu" in reply and "colleague" in reply
+    assert "?" not in reply
+    assert a.ended and a.session.outcome == "CALLBACK"
+    row = [v for v in visit_list(oms) if v["retailer_id"] == "R034"][0]
     assert "Call back in Telugu (human)" in row["reasons"]
 
 

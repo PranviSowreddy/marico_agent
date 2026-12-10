@@ -17,7 +17,7 @@ cd marico-agent
 uv venv --python 3.12 .venv && source .venv/bin/activate
 uv pip install -r requirements.txt
 cp .env.example .env          # add OPENROUTER_API_KEY and SARVAM_API_KEY (GROQ/GEMINI optional fallbacks)
-python -m pytest -q           # 228 tests, no network
+python -m pytest -q           # 237 tests, no network
 uvicorn app.server:app --port 8000 --reload   # open http://localhost:8000 in Chrome, allow the mic
 ```
 Tabs: **Call** · **Today's call queue** · **Distributor alerts** (stock-out early warning) · **Visit list** (field follow-ups).
@@ -34,7 +34,7 @@ Other commands:
 ```bash
 python -m scripts.plan_calls      # today's call queue with reasons + the data audit
 python -m scripts.cli_call R003   # a typed call in the terminal
-python -m tests.harness           # 22 scenario calls; an LLM plays the retailer (~$0.15 OpenRouter)
+python -m tests.harness           # 22 scenario calls (21/22 full run; 1 miss = simulator skipped its line, passes after fix; ~$0.15 OpenRouter)
 python -m scripts.spend           # OpenRouter spend so far
 python -m scripts.reset_demo      # start a demo clean: clears orders, tasks, insights, call logs (keeps a backup)
 HARNESS_RETAILER=openrouter,groq python -m tests.harness   # choose the simulated retailer's model for one run
@@ -91,5 +91,6 @@ Saffola Gold" is ambiguous; 16 product-distributor pairs are out of stock.
 - Hindi and English only; other languages are configuration (speech codes, voices, word lists).
 - Stock is a snapshot; nothing is reserved. SQLite resets are fine for a demo.
 - The human cost (₹15 per call) is an assumption: ₹20k salary × 1.5 overhead ÷ about 1,900 calls a month.
+- Full AI call cost (STT + TTS + LLM): ~₹8.6 per measured call (LLM-only: ₹2.16 on Haiku); telephony per-minute and TRAI DLT/compliance costs are not included.
 - Speech prices: Sarvam list prices verified 7 Dec 2026 (STT ₹30/hour; Bulbul v3 ₹30 per 10K characters).
 - The scenario harness uses an LLM as the retailer; real retailers will behave differently.

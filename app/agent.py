@@ -174,6 +174,22 @@ def _is_yes_no_question(text: str | None) -> bool:
                                        r"shall i|should i|would you|do you want|same again|is that ok|okay\?|ok\?", t))
 
 
+_LANG_HI = {
+    "Telugu": "तेलुगु", "Tamil": "तमिल", "Kannada": "कन्नड़", "Bengali": "बंगाली",
+    "Marathi": "मराठी", "Gujarati": "गुजराती", "Malayalam": "मलयालम",
+    "Odia": "ओड़िया", "Punjabi": "पंजाबी", "Assamese": "असमिया",
+}
+
+
+def _language_handoff_line(other_lang: str, reply_lang: str) -> str:
+    if reply_lang == "Hindi":
+        hi_lang = _LANG_HI.get(other_lang, other_lang)
+        return (f"माफ़ कीजिए जी, मैं अभी सिर्फ़ हिंदी या अंग्रेज़ी में बात कर सकती हूँ। "
+                f"{hi_lang} बोलने वाले हमारे साथी आपको कॉल करेंगे। धन्यवाद जी, नमस्ते।")
+    return (f"Sorry ji, I can speak only Hindi or English for now. "
+            f"A colleague who speaks {other_lang} will call you back. Thank you, goodbye.")
+
+
 # Nothing intelligible was heard: answered instantly, without an LLM call.
 REPEAT_LINE = {
     "Hindi": "माफ़ कीजिए जी, मैं समझ नहीं पाई। क्या आप दोबारा बोलेंगे?",
@@ -262,6 +278,9 @@ class Agent:
         other_lang = language.requested_unsupported(retailer_text)
         if other_lang and s.outcome is None:
             tools.request_language_callback(s, other_lang)
+            line = self._say_fixed(_language_handoff_line(other_lang, s.language), "language_handoff")
+            tools.close_call(s, "CALLBACK")
+            return line
         # Complaint: logged by code before the LLM, so the turn needs one LLM round, not two (latency, 10 Dec).
         if COMPLAINT.search(retailer_text) and not any(e["kind"] == "complaint" for e in s.events):
             tools.log_complaint(s, f"(logged from retailer's words) {retailer_text}")
@@ -370,11 +389,6 @@ class Agent:
             note += (" The retailer asked for a discount. Code has already recorded the request: do not call any tool "
                      "for it. Reply directly in one or two sentences: prices are fixed by the distributor so you cannot "
                      "give a discount, and you have noted their request. Then continue with the order.")
-        other_lang = language.requested_unsupported(retailer_text)
-        if other_lang:
-            note += (f" The retailer asked to talk in {other_lang}. Say honestly that you can speak only Hindi or "
-                     f"English for now, and that a colleague who speaks {other_lang} will call them back (code has "
-                     f"already arranged it; no tool needed). Then ask if they are fine continuing in Hindi or English.")
         if BUSY.search(retailer_text) and s.identity_verified:
             sug = recommend.callback_suggestion(s.store.retailer(s.retailer_id)["Preferred_Calling_Window"])
             note += (f" If they want a call later and gave no time, propose their usual time: "
@@ -460,7 +474,7 @@ class Agent:
 
     def _say_fixed(self, line: str, reason: str) -> str:
         """A reply decided in code (no LLM): clarifications and safe fallbacks. Always logged."""
-        if reason not in ("bare_nine",):
+        if reason not in ("bare_nine", "language_handoff"):
             self.session.log("empty_reply", reason=reason)
         self.session.log("said", text=line, fixed=reason)
         self.messages.append({"role": "assistant", "content": line})

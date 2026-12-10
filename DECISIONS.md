@@ -53,9 +53,7 @@ Each line: decision, why. Thresholds live in `app/config.py`.
   are past their cycle (median 1.5×, max 10.8×). Response: due threshold as one setting, top 3 most
   overdue only, urgency capped at 2×, daily capacity. Per-SKU cycles not estimated (no previous-order date).
   Also: R001 (brief's example) is DNC; README row counts wrong; no box conversion; "10 litre Saffola Gold" ambiguous.
-- **Scale/cost slide:** full history ≈ 45k tokens ≈ ₹0.5 per call → × 5 lakh calls ≈ ₹2.5 lakh/day on the
-  LLM alone. Production: trim history (state summary + last N turns), prompt caching for the fixed
-  system prompt + tools, small model for routine turns and the large one only for hard turns.
+- **Scale/cost slide:** full measured AI call (STT + TTS + LLM) ≈ ₹8.6 (LLM-only: ₹2.16 on Haiku; ~₹0.50 on gpt-oss-120b at ~45k tokens/call → × 5 lakh calls ≈ ₹2.5 lakh/day LLM-only, ₹43 lakh/day full AI at prototype settings). Production: trim history (state summary + last N turns), prompt caching for the fixed system prompt + tools, small model for routine turns and the large one only for hard turns.
 - **Ethics answer:** the agent says it is an AI up front; DNC respected; no discounts or invented scarcity;
   no history disclosed before identity is confirmed.
 

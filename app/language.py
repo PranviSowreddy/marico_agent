@@ -74,20 +74,24 @@ _ASK_HINDI = re.compile(r"\b(in hindi|hindi (mein|me|main|please)|talk hindi|spe
 
 _OTHER_LANGS = {"telugu": "Telugu", "tamil": "Tamil", "kannada": "Kannada", "bengali": "Bengali",
                 "bangla": "Bengali", "marathi": "Marathi", "gujarati": "Gujarati", "malayalam": "Malayalam",
-                "odia": "Odia", "oriya": "Odia", "punjabi": "Punjabi",
+                "odia": "Odia", "oriya": "Odia", "punjabi": "Punjabi", "assamese": "Assamese",
                 "तेलुगु": "Telugu", "तमिल": "Tamil", "कन्नड़": "Kannada", "कन्नड": "Kannada", "बंगाली": "Bengali",
                 "बांग्ला": "Bengali", "मराठी": "Marathi", "गुजराती": "Gujarati", "मलयालम": "Malayalam",
-                "ओड़िया": "Odia", "उड़िया": "Odia", "पंजाबी": "Punjabi"}
+                "ओड़िया": "Odia", "उड़िया": "Odia", "पंजाबी": "Punjabi", "असमिया": "Assamese"}
 _LANG_CUE = re.compile(r"\b(in|mein|me|main|speak|talk|baat|bolo|bol|boliye|bolna|aati|aata|know|please|language|"
-                       r"bhasha)\b|में|मे|बात|बोल|आती|आता|भाषा", re.I)
+                       r"bhasha|matladandi|matladu|matladatha|cheppandi|pesunga|pesu|sollunga|maataadi|katha|"
+                       r"bolaycha|bolava)\b|में|मे|बात|बोल|आती|आता|भाषा", re.I)
 
 
 def requested_unsupported(text: str) -> str | None:
-    """A language the prototype cannot speak, asked for explicitly ("Telugu lo matladandi", "Tamil mein
-    baat karo"). Returns its name, or None."""
+    """A language the prototype cannot speak, asked for or spoken directly ("Telugulo matladandi",
+    "Tamil mein baat karo", or non-Devanagari Indic script). Returns its name, or None."""
     t = (text or "").lower()
     for word, lang in _OTHER_LANGS.items():
         if word in t and (_LANG_CUE.search(t) or len(t.split()) <= 3):
+            return lang
+    for pattern, lang, _ in _SCRIPTS[1:]:  # skip Devanagari (shared with Hindi)
+        if re.search(pattern, text or ""):
             return lang
     return None
 

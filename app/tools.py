@@ -237,7 +237,7 @@ _YES = re.compile(r"\b(haan|han|haa|ha|ji|yes|yeah|ok|okay|theek|thik|chalega|bh
 _SAID_QTY = re.compile(r"\d+|\b(ek|do|teen|char|chaar|paanch|panch|chhe|saat|aath|nau|das|gyarah|barah|bees|"
                   r"pachees|tees|pachas|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty|"
                   r"dozen|darjan)\b|एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|नौ|दस|बारह|बीस", re.I)
-_NO = re.compile(r"\b(nahi|nahin|nai|na|no|mat|not|don't|dont)\b|नहीं|मत", re.I)
+_NO = re.compile(r"\b(nahi|nahin|nai|na|no|mat|not|don't|dont|ledu|vaddu|nako|illai|vendam|beda)\b|नहीं|मत", re.I)
 
 
 def _requested(s: CallSession, sku_id: str) -> bool:
