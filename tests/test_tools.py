@@ -268,10 +268,17 @@ def test_cannot_end_with_unconfirmed_items(call, oms):                  # CS18 r
     ("Shall I add Saffola Oats?", "Yes, add the oats.", "P009", True),
     ("दो मिनट हैं?", "[low-confidence transcript] para... da... bhej do", "P001", False),  # unclear audio
     ("Livon Serum 50 ml का ट्रायल पैक जोड़ दूँ?", "Nahi, sirf Parachute 10", "P013", False),
+    # Clear yes + digits for the item just offered, even with "no discount" in another clause (CALL-1738b104)
+    ("मागच्या वेळी तुम्ही Parachute Hair Cream 100 g चे 21 पॅक घेतले होते. यावेळी 21 पॅक पाठवू का?",
+     "हो तेच, 21 पॅक पाठवा. डिस्काउंट नाही देत असाल तरी चालेल, समजलं?", "P016", True),
+    ("पिछली बार आपने Parachute Hair Cream 100 g के 21 पैक लिए थे, इस बार भी 21 भेज दूँ?",
+     "हाँ वही, 21 पैक भेज दो। डिस्काउंट नहीं दे रहे तो भी चलेगा।", "P016", True),
+    ("Last time you took 21 packs of Parachute Hair Cream 100 g. Shall I send 21 packs?",
+     "Yes that one, send 21 packs. Even if you can't give a discount, that's fine.", "P016", True),
 ])
 def test_add_item_requires_retailer_request(call, agent_said, retailer_said, sku, allowed):
     call.last_agent_text, call.last_retailer_text = agent_said, retailer_said
-    res = call_tool(call, "add_item", {"sku_id": sku, "quantity": 5})
+    res = call_tool(call, "add_item", {"sku_id": sku, "quantity": 21 if "21" in retailer_said else 5})
     assert res["ok"] is allowed and (allowed or res["error"] == "not_requested")
 
 
@@ -441,3 +448,39 @@ def test_outcome_must_be_backed_by_a_record(call, outcome):            # CS04, 9
 def test_callback_outcome_ok_once_booked(call):
     call_tool(call, "schedule_callback", {"when": "kal 11 baje"})
     assert call_tool(call, "end_call", {"outcome": "CALLBACK"})["ok"]
+
+
+def test_cross_sell_only_uses_trial_label_for_trial_packs(oms):
+    s = start_call("R069", oms)
+    call_tool(s, "verify_identity", {"confirmed": True})
+    call_tool(s, "add_item", {"sku_id": "P016", "quantity": 10})
+    res = call_tool(s, "offer_cross_sell", {})
+    assert res["ok"] and res["suggestion"]["sku_id"] == "P001"
+    assert res["suggestion"]["is_trial_pack"] is False
+    assert "trial pack" not in res["suggestion"]["reason"].lower()
+    assert "Would you like to try 3 packs of Parachute Coconut Oil 500 ml?" in res["message"]
+    assert "Do not call it a" in res["message"]
+
+
+def test_telugu_cross_sell_uses_cross_sell_vs_cross_sell_trial(oms, monkeypatch):
+    from app import recommend
+    from app.language import telugu_lines
+    te = telugu_lines()
+    s = start_call("R034", oms)
+    s.language = "Telugu"
+    call_tool(s, "verify_identity", {"confirmed": True})
+    call_tool(s, "add_item", {"sku_id": "P020", "quantity": 7})
+    monkeypatch.setattr(recommend, "cross_sell", lambda *a, **k: {
+        "sku_id": "P013", "name": "Livon Serum 50 ml", "suggested_qty": 3,
+        "unit_price_inr": 96, "reason": "cross-sell", "is_trial_pack": False, "margin_per_pack_inr": 21})
+    res = call_tool(s, "offer_cross_sell", {})
+    assert te["cross_sell"].format(product="Livon Serum 50 ml", qty=3) in res["message"]
+    s2 = start_call("R034", oms)
+    s2.language = "Telugu"
+    call_tool(s2, "verify_identity", {"confirmed": True})
+    call_tool(s2, "add_item", {"sku_id": "P020", "quantity": 7})
+    monkeypatch.setattr(recommend, "cross_sell", lambda *a, **k: {
+        "sku_id": "P013", "name": "Livon Serum Trial 20 ml", "suggested_qty": 3,
+        "unit_price_inr": 50, "reason": "trial", "is_trial_pack": True, "margin_per_pack_inr": 10})
+    res2 = call_tool(s2, "offer_cross_sell", {})
+    assert te["cross_sell_trial"].format(product="Livon Serum Trial 20 ml", qty=3) in res2["message"]

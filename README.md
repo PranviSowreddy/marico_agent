@@ -44,7 +44,7 @@ LLM_ONLY=openrouter,groq,gemini uvicorn app.server:app --port 8000   # run on gp
 ## Stack
 | Layer | Choice | Fallback |
 |---|---|---|
-| Speech-to-text | Sarvam saarika v2.5, Hindi code-mixed mode | Groq Whisper |
+| Speech-to-text | Sarvam saaras:v4, auto-detect (`language_code="unknown"`); reply language decided in code | Groq Whisper |
 | Language model | Claude Haiku 5.5 via OpenRouter (default since 9 Dec A/B) | gpt-oss-120b, Groq, Gemini |
 | Text-to-speech | Sarvam bulbul v3 (voice "priya"), streamed per sentence | edge-tts |
 | Voice I/O | Browser mic with voice detection, FastAPI WebSocket | push-to-talk, text box |

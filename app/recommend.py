@@ -126,6 +126,7 @@ def cross_sell(retailer_id: str, store: Store | None = None, exclude: set[str] |
 
     sku = pool[0]
     p = store.products[sku]
+    is_trial_pack = "trial" in p["display"].lower()
     if sku in history and not is_new:
         # Same rule as the main recommendations: last order x trend, capped by stock.
         sig = next(s for s in sku_signals(retailer_id, store) if s["sku_id"] == sku)
@@ -133,10 +134,11 @@ def cross_sell(retailer_id: str, store: Store | None = None, exclude: set[str] |
         reason = f"{opp}: they buy {p['display']} regularly (last order {sig['last_qty']})"
     else:
         qty = config.CROSS_SELL_TRIAL_UNITS
-        reason = f"{opp}: trial pack of {p['display']}"
+        reason = f"{opp}: suggest trying {qty} packs of {p['display']}"
     qty = min(qty, store.available(retailer_id, sku))
     return {"sku_id": sku, "name": p["display"], "suggested_qty": qty,
             "unit_price_inr": int(p["Distributor_Billing_Price_INR"]), "reason": reason,
+            "is_trial_pack": is_trial_pack,
             "margin_per_pack_inr": int(p["MRP_INR"]) - int(p["Distributor_Billing_Price_INR"])}
 
 

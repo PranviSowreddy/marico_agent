@@ -34,8 +34,13 @@ def _sarvam(text: str, language: str) -> tuple[bytes, str]:
     key = (os.getenv("SARVAM_API_KEY") or "").strip().strip('"').strip("'")
     if not key:
         raise TTSFailed("no SARVAM_API_KEY")
+    code = CODES.get(language, "hi-IN")
+    if language == "Assamese":
+        # Sarvam has no Assamese voice (400, tested 10 Dec): read it with the Bengali voice (same script);
+        # ৰ/ৱ, which Bengali lacks, become র/ব (same sounds).
+        text, code = text.replace("\u09F0", "\u09B0").replace("\u09F1", "\u09AC"), "bn-IN"
     r = httpx.post("https://api.sarvam.ai/text-to-speech", headers={"api-subscription-key": key}, timeout=30,
-                   json={"text": text, "target_language_code": CODES.get(language, "hi-IN"),
+                   json={"text": text, "target_language_code": code,
                          "speaker": config.SARVAM_TTS_SPEAKER, "model": config.SARVAM_TTS_MODEL})
     r.raise_for_status()
     return base64.b64decode(r.json()["audios"][0]), "audio/wav"
@@ -43,10 +48,12 @@ def _sarvam(text: str, language: str) -> tuple[bytes, str]:
 
 def _edge(text: str, language: str) -> tuple[bytes, str]:
     import edge_tts
+    if language not in config.EDGE_VOICES:
+        raise TTSFailed(f"edge-tts has no {language} voice")   # never read Odia/Punjabi in an English voice
 
     async def run() -> bytes:
         out = b""
-        async for chunk in edge_tts.Communicate(text, config.EDGE_VOICES.get(language, "en-IN-NeerjaNeural")).stream():
+        async for chunk in edge_tts.Communicate(text, config.EDGE_VOICES[language]).stream():
             if chunk["type"] == "audio":
                 out += chunk["data"]
         return out

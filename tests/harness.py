@@ -33,7 +33,7 @@ SCENARIOS = Path(__file__).with_name("scenarios.yaml")
 # HARNESS_RETAILER=openrouter,groq picks the simulated retailer's model for one run (default: config).
 RETAILER_PROVIDERS = os.getenv("HARNESS_RETAILER") or config.HARNESS_RETAILER_PROVIDERS
 HANGUP = "[HANGUP]"
-GOODBYE = re.compile(r"शुभ|अलविदा|धन्यवाद|good ?bye|bye|have a (good|nice|great) day|thank you", re.I)
+GOODBYE = re.compile(r"शुभ|अलविदा|धन्यवाद|ధన్యవాదాలు|good ?bye|bye|have a (good|nice|great) day|thank you", re.I)
 
 RETAILER_PROMPT = """You are role-playing a shopkeeper in India who receives a phone call from a Marico sales agent. This is a test of the agent, so follow your situation exactly.
 

@@ -73,7 +73,8 @@ MAX_TOOL_ROUNDS = 5  # tool-call rounds allowed per retailer turn before forcing
 # ----------------------------------------------------------------------------- speech (M4)
 STT_PROVIDERS = ["sarvam", "groq_whisper"]        # tried in order
 TTS_PROVIDERS = ["sarvam", "edge"]
-SARVAM_STT_MODEL = "saarika:v2.5"
+SARVAM_STT_MODEL = "saaras:v4"
+SARVAM_STT_LANGUAGE = "unknown"                 # auto-detect: code decides the reply language (agent.resolve_language)
 SARVAM_TTS_MODEL = "bulbul:v3"
 SARVAM_TTS_SPEAKER = "priya"                       # female voice for Asha (alternatives: kavya, simran)
 WHISPER_MODEL = "whisper-large-v3-turbo"
@@ -81,7 +82,7 @@ EDGE_VOICES = {"Hindi": "hi-IN-SwaraNeural", "English": "en-IN-NeerjaNeural",
                "Tamil": "ta-IN-PallaviNeural", "Telugu": "te-IN-ShrutiNeural",
                "Kannada": "kn-IN-SapnaNeural", "Malayalam": "ml-IN-SobhanaNeural",
                "Bengali": "bn-IN-TanishaaNeural", "Gujarati": "gu-IN-DhwaniNeural",
-               "Marathi": "mr-IN-AarohiNeural"}
+               "Marathi": "mr-IN-AarohiNeural"}   # no edge voice for Odia/Punjabi
 # Below this, a transcript is flagged "[low-confidence transcript]" and the agent must re-ask.
 STT_MIN_CONFIDENCE = 0.45
 # Brand names primed into Whisper (Sarvam: fuzzy SKU search catches misspellings instead).
@@ -102,15 +103,31 @@ TTS_INR_PER_1K_CHARS = 3.00       # Sarvam Bulbul v3 Rs 30 per 10K characters (v
 # ASSUMPTION: Rs 20k salary x 1.5 overhead = Rs 30k/month / ~1,900 calls a month = about Rs 15 per call.
 HUMAN_TELECALLER_INR_PER_CALL = 15.0
 
-# Languages the agent speaks and understands in this prototype. Anything else heard is treated as
-# unclear audio; retailers whose preferred language is not listed are called in English.
-ENABLED_LANGUAGES = ("hi", "en", "mr")
-_LANGUAGE_BY_CODE = {"hi": "Hindi", "en": "English", "mr": "Marathi"}
-ALLOWED_LANGUAGES = tuple(_LANGUAGE_BY_CODE[c] for c in ENABLED_LANGUAGES if c in _LANGUAGE_BY_CODE)
+# Languages the agent speaks. Hindi and English are built in; any other language is ON as soon as its
+# line file exists (data/<language>_lines.json, e.g. data/tamil_lines.json): greeting, read-back, fixed
+# lines and yes/no/number words come from that file. Without the file the language gets the polite
+# human-callback handoff, and retailers who prefer it are called in English.
+ENABLED_LANGUAGES = ("hi", "en", "mr", "te", "ta", "kn", "ml", "gu", "bn", "as", "od", "pa")
+_LANGUAGE_BY_CODE = {"hi": "Hindi", "en": "English", "mr": "Marathi", "te": "Telugu", "ta": "Tamil",
+                     "kn": "Kannada", "ml": "Malayalam", "gu": "Gujarati", "bn": "Bengali", "as": "Assamese", "od": "Odia",
+                     "pa": "Punjabi"}
+BUILT_IN_LANGUAGES = ("Hindi", "English")
+
+
+def line_file(language: str):
+    return ROOT / "data" / f"{language.lower()}_lines.json"
 
 
 def allowed_languages() -> tuple[str, ...]:
-    return tuple(_LANGUAGE_BY_CODE[c] for c in ENABLED_LANGUAGES if c in _LANGUAGE_BY_CODE)
+    out = []
+    for c in ENABLED_LANGUAGES:
+        name = _LANGUAGE_BY_CODE.get(c)
+        if name and (name in BUILT_IN_LANGUAGES or line_file(name).exists()):
+            out.append(name)
+    return tuple(out)
+
+
+ALLOWED_LANGUAGES = allowed_languages()
 
 # ----------------------------------------------------------------------------- feature flags (9 Dec extras)
 WHATSAPP_PREVIEW = True     # mock WhatsApp confirmation after an order (outbox record, never sent)

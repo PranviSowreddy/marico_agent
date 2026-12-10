@@ -1,0 +1,248 @@
+"""Multilingual rules (10 Dec rework): STT auto-detects, code decides the reply language every turn.
+Each case below is from the design doc; several are real voice-test failures."""
+import json
+
+import pytest
+
+from app import config, language
+from app.agent import Agent, is_english_reply, real_english_words, resolve_language
+from app.oms import OMS
+from app.providers import tts
+from app.providers.stt import Transcript
+from tests.test_agent import scripted
+
+
+@pytest.fixture
+def oms(tmp_path):
+    return OMS(tmp_path / "oms.sqlite3")
+
+
+# ---------------------------------------------------------------- rule order
+@pytest.mark.parametrize("text,current,expected", [
+    ("Can you talk in English?", "Hindi", "English"),
+    ("इंग्लिश में बोलो", "Hindi", "English"),
+    ("कॅन यू टॉक इन इंग्लिश", "Hindi", "English"),
+    ("Hindi mein baat karo", "English", "Hindi"),
+    ("मराठीत बोला", "Hindi", "Marathi"),
+    ("telugulo matladandi", "Hindi", "Telugu"),
+])
+def test_rule1_explicit_request_always_switches(text, current, expected):
+    assert resolve_language(text, current, current, stt_language="hi-IN", confidence=0.9) == expected
+
+
+def test_rule2_unclear_turn_never_switches():
+    assert resolve_language("Change it to 8 pieces, please", "Hindi", "Hindi", "en-IN", confidence=0.30) == "Hindi"
+    assert resolve_language("మీకు ఎన్ని కావాలి చెప్పండి", "Hindi", "Hindi", "te-IN", confidence=0.44) == "Hindi"
+
+
+@pytest.mark.parametrize("text,current,tag,expected", [
+    ("हां, कन्फर्म", "Hindi", "mr-IN", "Hindi"),                 # real failure: tagged Marathi, 2 words
+    ("हो", "Marathi", "hi-IN", "Marathi"),                        # 1 word: too short to tell
+    ("मला दहा पॅक पाठवा", "Hindi", "mr-IN", "Marathi"),            # 3+ words tagged Marathi
+    ("हाँ जी बारह पैक भेज दो", "Marathi", "hi-IN", "Hindi"),       # Devanagari tagged Hindi -> Hindi
+    ("हाँ जी बारह पैक भेज दो", "English", "hi-IN", "Hindi"),
+    ("अभी बिज़ी हूँ", "Hindi", "hi-IN", "Hindi"),
+])
+def test_rule3_devanagari(text, current, tag, expected):
+    assert resolve_language(text, current, "Hindi", tag, 0.9) == expected
+
+
+def test_rule4_other_indian_script_is_that_language():
+    assert resolve_language("అవునండి, 12 ప్యాక్లు పంపండి.", "Hindi", "Hindi", "te-IN", 1.0) == "Telugu"
+    assert resolve_language("సరే", "Hindi", "Hindi", "te-IN", 1.0) == "Telugu"
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("I'm busy", "Hindi"),                                        # real failure: STT turned "अभी बिज़ी" into this
+    ("Yes, National Stores", "Hindi"),                           # real failure: "हाँ नेशनल स्टोर्स"
+    ("10", "Hindi"),                                              # real failure: "das" came back as "10", tagged English
+    ("2 Box Safola Gold", "Hindi"),                              # brand (misheard), unit, number
+    ("that's all", "Hindi"),
+    ("yes", "Hindi"),
+    ("Change it to 8 pieces, please", "English"),                # 3+ real English words
+    ("das piece bhej do", "Hindi"),                              # romanised Hindi
+])
+def test_rule5_latin_needs_three_real_english_words(text, expected):
+    assert resolve_language(text, "Hindi", "Hindi", "en-IN", 0.95, shop_name="National Stores") == expected
+
+
+def test_romanised_hindi_in_english_call_switches_to_hindi():
+    assert resolve_language("das piece bhej do", "English", "Hindi", "en-IN", 0.9) == "Hindi"
+
+
+def test_store_brand_unit_and_number_words_are_not_english():
+    assert real_english_words("Yes, National Stores", "National Stores") == ["yes"]
+    assert real_english_words("2 Box Safola Gold 1 litre, twelve packs") == []
+    assert real_english_words("Change it to 8 pieces, please") == ["change", "it", "to", "please"]
+
+
+def test_two_english_replies_in_a_row_switch(oms):
+    a = Agent("R022", oms, chat=scripted("ठीक है जी।", "Sure."))
+    a.respond("sure thing", stt_language="en-IN", confidence=0.9)        # 2 real words: not yet
+    assert a.session.language == "Hindi"
+    a.respond("fine thanks", stt_language="en-IN", confidence=0.9)      # 2 in a row: switch
+    assert a.session.language == "English"
+    assert is_english_reply("fine thanks") and not is_english_reply("yes")
+
+
+def test_switch_is_logged(oms):
+    a = Agent("R003", oms, chat=scripted("Sure, let's continue in English."))
+    a.respond("Can you talk in English?", stt_language="en-IN", confidence=0.99)
+    assert any(e["kind"] == "language_switch" and e["to"] == "English" for e in a.session.events)
+
+
+# ---------------------------------------------------------------- voice from the reply's script
+@pytest.mark.parametrize("text,call,voice", [
+    ("మీ ఆర్డర్: Parachute 500 ml, 10 ప్యాక్‌లు.", "Hindi", "Telugu"),
+    ("உங்க ஆர்டர்: Saffola Gold 1 litre, 12 பேக்.", "Tamil", "Tamil"),
+    ("ठीक आहे, 12 पॅक पाठवते.", "Marathi", "Marathi"),
+    ("Saffola Gold 1 litre के 12 पैक भेज दूँ?", "Hindi", "Hindi"),
+    ("Saffola Gold 1 litre, 12 packs?", "Hindi", "English"),
+    ("ਤੁਹਾਡਾ ਆਰਡਰ ਕਨਫਰਮ ਹੋ ਗਿਆ ਹੈ।", "Hindi", "Punjabi"),
+])
+def test_voice_is_picked_from_script(text, call, voice):
+    assert language.language_for(text, call) == voice
+
+
+def test_wrong_script_reply_is_detected_for_every_language():
+    assert language.mismatch("ठीक है, 12 पैक भेज दूँ?", "Tamil")              # Devanagari in a Tamil reply
+    assert not language.mismatch("உங்க ஆர்டர்: Saffola Gold 1 litre, 12 பேக்.", "Tamil")
+    assert language.mismatch("Ungal order Saffola Gold 12 pack anuppattuma?", "Tamil")   # romanised
+    assert language.mismatch("మీ ఆర్డర్ కన్ఫర్మ్ అయింది.", "English")
+
+
+def test_turn_tag_format():
+    assert language.reply_instruction("Telugu").startswith("[retailer is speaking Telugu: reply in Telugu]")
+    assert "never romanised" in language.reply_instruction("Telugu")
+    assert language.reply_instruction("English") == "[retailer is speaking English: reply in English]"
+
+
+# ---------------------------------------------------------------- languages switch on with their line file
+def test_language_is_enabled_by_its_line_file(tmp_path, monkeypatch):
+    te = json.loads(config.line_file("Telugu").read_text(encoding="utf-8"))
+    files = {"Telugu": config.line_file("Telugu"), "Marathi": config.line_file("Marathi")}
+    monkeypatch.setattr(config, "line_file", lambda lang: files.get(lang, tmp_path / f"{lang.lower()}_lines.json"))
+    language.bundle.cache_clear()
+    try:
+        assert "Tamil" not in config.allowed_languages()
+        assert language.requested_unsupported("Tamil mein baat karo") == "Tamil"
+        assert language.requested_unsupported("ஆமாங்க, 12 பேக் அனுப்புங்க") == "Tamil"
+        (tmp_path / "tamil_lines.json").write_text(json.dumps({**te, "switch_to_telugu_phrases": [],
+                                                               "switch_to_tamil_phrases": ["தமிழ்ல பேசுங்க"]}),
+                                                   encoding="utf-8")
+        language.bundle.cache_clear()
+        assert "Tamil" in config.allowed_languages()
+        assert language.requested_unsupported("Tamil mein baat karo") is None
+        assert language.requested_language("தமிழ்ல பேசுங்க") == "Tamil"
+        assert language.requested_language("Tamil mein baat karo") == "Tamil"
+        assert resolve_language("ஆமாங்க, 12 பேக் அனுப்புங்க", "Hindi", "Hindi", "ta-IN", 1.0) == "Tamil"
+    finally:
+        language.bundle.cache_clear()
+
+
+# ---------------------------------------------------------------- STT + server
+def test_unclear_audio_asks_to_repeat_in_current_language(oms, monkeypatch):
+    from app import server
+    a = Agent("R003", oms, chat=scripted())                       # any LLM call would fail the test
+    call = server.Call.__new__(server.Call)
+    call.agent, call.cost, sent = a, server.CallCost(), []
+    call.push = sent.append
+    monkeypatch.setattr(server.stt, "transcribe",
+                        lambda *a_, **k: Transcript("can you talk in english", "English", 0.2, "sarvam", 0.1))
+    call.heard_audio(b"x", "audio/wav", 1.0, voice=False)
+    said = [m["text"] for m in sent if m["type"] == "agent"]
+    assert said == ["माफ़ कीजिए जी, मैं समझ नहीं पाई। क्या आप दोबारा बोलेंगे?"]
+    assert a.session.language == "Hindi"
+
+
+def test_stt_tag_and_confidence_reach_the_agent(oms, monkeypatch):
+    from app import server
+    a = Agent("R003", oms, chat=scripted("సరే అండి, చెప్పండి."))
+    call = server.Call.__new__(server.Call)
+    call.agent, call.cost, sent = a, server.CallCost(), []
+    call.push = sent.append
+    monkeypatch.setattr(server.stt, "transcribe",
+                        lambda *a_, **k: Transcript("తెలుగులో మాట్లాడండి", "Telugu", 0.99, "sarvam", 0.1))
+    call.heard_audio(b"x", "audio/wav", 1.0, voice=False)
+    assert a.session.language == "Telugu"
+
+
+# ---------------------------------------------------------------- filler clips
+def test_filler_clips_per_language(tmp_path, monkeypatch):
+    from app import server
+    monkeypatch.setattr(server, "WEB", tmp_path)
+    monkeypatch.setattr(server.tts, "speak", lambda text, lang: tts.Speech(b"RIFF", "audio/wav", "fake", 0, len(text)))
+    hi = server.filler_clips("Hindi")["clips"]
+    assert len(hi) == 4 and (tmp_path / "fillers" / "hindi" / "0.wav").exists()
+    assert len(server.filler_clips("Telugu")["clips"]) == len(language.telugu_lines()["fillers"])
+    assert server.filler_clips("English")["clips"] == []                    # no clips: none played
+
+
+# ---------------------------------------------------------------- 10 Dec: the user's line files in data/
+def test_languages_with_files_are_enabled():
+    on = config.allowed_languages()
+    for lang in ("Hindi", "English", "Marathi", "Telugu", "Kannada", "Malayalam", "Gujarati", "Bengali", "Assamese"):
+        assert lang in on
+    for lang in ("Tamil", "Odia", "Punjabi"):                              # no file yet: human callback
+        assert (lang in on) == config.line_file(lang).exists()
+
+
+@pytest.mark.parametrize("text,tag,expected", [
+    ("ಹೌದು, ಹನ್ನೆರಡು ಪ್ಯಾಕ್ ಕಳಿಸಿ", "kn-IN", "Kannada"),
+    ("അതെ, പന്ത്രണ്ട് പാക്ക് അയക്കൂ", "ml-IN", "Malayalam"),
+    ("હા, બાર પેક મોકલો", "gu-IN", "Gujarati"),
+    ("হ্যাঁ, বারো প্যাক পাঠান", "bn-IN", "Bengali"),
+    ("হয়, বাৰটা পেকেট পঠিয়াই দিয়ক", "bn-IN", "Assamese"),          # ৰ: Assamese even if tagged Bengali
+    ("হয়, দহ পেকেট দিয়ক", "as-IN", "Assamese"),
+])
+def test_new_scripts_switch_to_their_language(text, tag, expected):
+    assert resolve_language(text, "Hindi", "Hindi", tag, 1.0) == expected
+
+
+def test_switch_phrases_from_files():
+    assert language.requested_language("ಕನ್ನಡದಲ್ಲಿ ಮಾತಾಡಿ") == "Kannada"
+    assert language.requested_language("অসমীয়াত কওক") == "Assamese"
+    assert language.requested_language("gujaratima bolo") == "Gujarati"
+    assert language.requested_language("Bangla te bolun") == "Bengali"
+
+
+def test_short_romanised_file_words_do_not_leak_into_other_languages():
+    from app import agent, tools
+    assert not tools._YES.search("maal nahi aa raha")          # "aa" is yes only in Malayalam
+    assert agent._bare_number("no") is None                     # "no" is nine only in Assamese
+    assert tools._NO.search("illa") and tools._YES.search("houdu")
+
+
+@pytest.mark.parametrize("heard,sku", [
+    ("ಪಾರಾಶೂಟ್ ಕೋಕೊನಟ್ ಆಯಿಲ್ 500 ಮಿಲಿಲೀಟರ್, 12 ಪ್ಯಾಕ್", "P001"),
+    ("സഫോല ഗോൾഡ് 1 ലിറ്റർ 8 പാക്ക്", "P006"),
+    ("પેરાશૂટ કોકોનટ ઓઇલ 500 મિલીલીટર બારપેક", "P001"),
+    ("সফলা গোল্ড 1 লিটার 8 প্যাক", "P006"),
+])
+def test_native_script_brand_names_find_the_sku(heard, sku):
+    from app import catalog
+    from app.data import get_store
+    r = catalog.search(heard, "R003", get_store())
+    assert r.status == "exact" and r.candidates[0].sku_id == sku
+
+
+def test_assamese_is_spoken_with_the_bengali_voice(monkeypatch):
+    sent = {}
+    class R:
+        def raise_for_status(self): pass
+        def json(self): return {"audios": [""]}
+    monkeypatch.setenv("SARVAM_API_KEY", "test")
+    monkeypatch.setattr(tts.httpx, "post", lambda url, **kw: sent.update(kw["json"]) or R())
+    tts._sarvam("অৰ্ডাৰটো কনফাৰ্ম কৰিম নেকি?", "Assamese")
+    assert sent["target_language_code"] == "bn-IN" and "ৰ" not in sent["text"]
+    assert language.language_for("আপোনাৰ অৰ্ডাৰ", "Hindi") == "Assamese"
+
+
+def test_file_greeting_and_read_back_for_a_new_language(oms):
+    from app import tools
+    kn = language.lines("Kannada")
+    a = Agent("R003", oms, chat=scripted())
+    tools.call_tool(a.session, "verify_identity", {"confirmed": True})
+    tools.call_tool(a.session, "add_item", {"sku_id": "P001", "quantity": 10})
+    rb = tools.spoken_read_back(a.session, "Kannada")
+    assert rb.startswith(kn["readback_intro"]) and "1,760" in rb

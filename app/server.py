@@ -16,6 +16,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 
 from app import config, insights, recommend
+from app.language import language_for as voice_language
 from app.agent import Agent
 from app.data import get_store
 from app.metrics import CallCost
@@ -31,6 +32,37 @@ oms = OMS()
 @app.get("/")
 def index():
     return FileResponse(WEB / "index.html")
+
+
+@app.get("/api/fillers/{language}")
+def filler_clips(language: str):
+    """Filler clip URLs for a language (made once with TTS, cached in web/fillers/<language>/).
+    Empty for a language without filler lines (English) or if TTS fails: the browser then plays none."""
+    from app.language import fillers
+    texts = fillers(language)
+    folder = WEB / "fillers" / language.lower()
+    urls = []
+    for i, text in enumerate(texts):
+        path = folder / f"{i}.wav"
+        if not path.exists():
+            try:
+                sp = tts.speak(text, language)
+            except tts.TTSFailed:
+                continue
+            if sp.mime != "audio/wav":
+                continue                               # edge fallback is mp3: skip rather than mislabel
+            folder.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(sp.audio)
+        urls.append(f"/fillers/{language.lower()}/{i}.wav")
+    return {"language": language, "clips": urls}
+
+
+@app.get("/fillers/{language}/{name}")
+def filler_file(language: str, name: str):
+    path = (WEB / "fillers" / language / name).resolve()
+    if not str(path).startswith(str((WEB / "fillers").resolve())) or not path.exists():
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return FileResponse(path, media_type="audio/wav")
 
 
 @app.get("/api/retailers")
@@ -122,38 +154,46 @@ class Call:
         card = recommend.context_card(retailer_id, True, s.store)   # operator view (the LLM gets it after the check)
         card["suggested_for_panel"] = {r["sku_id"]: r["suggested_qty"]
                                        for r in recommend.recommendations(retailer_id, s.store)["recommended"]}
-        self.push({"type": "started", "call_id": s.call_id, "retailer_id": retailer_id, "card": card})
+        self.push({"type": "started", "call_id": s.call_id, "retailer_id": retailer_id, "card": card,
+                   "language": s.language})
         self.say(self.agent.opening(), voice, {})
 
     def heard_audio(self, audio: bytes, mime: str, seconds: float, voice: bool) -> None:
-        stt_lang = (self.agent.session.language if self.agent and self.agent.session.language == "Marathi"
-                    else (self.agent.preferred_language if self.agent else "Hindi"))
+        # Sarvam auto-detects the language; the call language is passed only for the Whisper fallback.
+        call_lang = self.agent.session.language if self.agent else "Hindi"
         try:
-            t = stt.transcribe(audio, "speech.wav" if "wav" in mime else "speech.webm", mime, seconds, stt_lang)
+            t = stt.transcribe(audio, "speech.wav" if "wav" in mime else "speech.webm", mime, seconds, call_lang)
         except stt.STTFailed as e:
             self.push({"type": "error", "message": f"Speech recognition failed: {e}"})
             return
         self.cost.stt_seconds += seconds
         if self.agent:
-            self.agent.session.log("stt_audio", seconds=round(seconds, 2))
+            self.agent.session.log("stt_audio", seconds=round(seconds, 2), stt_language=t.language,
+                                   confidence=t.confidence)
         self.push({"type": "transcript", "text": t.text, "language": t.language, "confidence": t.confidence,
                    "low_confidence": t.low_confidence, "provider": t.provider, "latency_s": t.latency_s})
         if not self.agent or self.agent.ended:
             return
-        if not t.text.strip() or t.low_confidence:
-            # Hands-free mode picks up noise: ignore silently and keep listening (no reply, no LLM).
+        if not t.text.strip():
+            # Hands-free mode picks up noise: nothing was said, so ignore silently and keep listening.
             self.agent.session.log("ignored_audio", text=t.text, confidence=t.confidence)
-            self.push({"type": "ignored", "reason": "empty" if not t.text.strip() else "low confidence"})
+            self.push({"type": "ignored", "reason": "empty"})
             return
-        # The reply language is decided by the agent from the words (clear sentence / explicit request),
-        # never from the STT tag.
-        self.respond(t.text, voice, {"stt_s": t.latency_s})
+        if t.low_confidence:
+            # Unclear turn: never switches language; ask to repeat in the current language (no LLM call).
+            self.agent.session.log("unclear_audio", text=t.text, confidence=t.confidence, stt_language=t.language)
+            self.say(self.agent.didnt_hear(), voice, {"stt_s": t.latency_s})
+            return
+        # The reply language is decided in code from the words, script, STT tag and confidence
+        # (agent.resolve_language).
+        self.respond(t.text, voice, {"stt_s": t.latency_s}, stt_language=t.language, confidence=t.confidence)
 
-    def respond(self, text: str, voice: bool, timing: dict, lang: str | None = None) -> None:
+    def respond(self, text: str, voice: bool, timing: dict, lang: str | None = None,
+                stt_language: str | None = None, confidence: float | None = None) -> None:
         if not self.agent or self.agent.ended:
             return
         t0 = time.monotonic()
-        reply = self.agent.respond(text, lang=lang)
+        reply = self.agent.respond(text, lang=lang, stt_language=stt_language, confidence=confidence)
         timing["agent_s"] = round(time.monotonic() - t0, 2)
         self.say(reply, voice, timing)
 
@@ -175,7 +215,8 @@ class Call:
         so the browser starts playing after the first sentence instead of the whole reply."""
         t0 = time.monotonic()
         with ThreadPoolExecutor(min(4, len(parts))) as ex:
-            futures = [ex.submit(tts.speak, p, language) for p in parts]
+            # Voice from each sentence's SCRIPT (Telugu script -> te-IN, Devanagari -> Hindi/Marathi, Latin -> English).
+            futures = [ex.submit(tts.speak, p, voice_language(p, language)) for p in parts]
             for i, f in enumerate(futures):
                 try:
                     sp = f.result()

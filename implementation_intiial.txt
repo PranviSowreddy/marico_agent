@@ -1,0 +1,766 @@
+================================================================================
+ MARICO AI TELECALLING AGENT - IMPLEMENTATION PLAN & DESIGN DECISIONS
+ Candidate: Pranav Sai Ponduru            Submission deadline: 10 Dec 2026, EOD
+ Plan version: 7 Dec 2026
+================================================================================
+
+CONTENTS
+  1.  Goal and how we will be judged
+  2.  Data audit (imperfect data findings)
+  3.  Core design principle
+  4.  System architecture
+  5.  Technology stack, providers and fallbacks
+  6.  Repository layout
+  7.  Module-by-module design
+        7.1 config.py
+        7.2 data.py
+        7.3 catalog.py  (SKU search)
+        7.4 recommend.py (business logic)
+        7.5 order.py    (order state machine + validation)
+        7.6 tools.py    (what the LLM may call)
+        7.7 agent.py    (prompt, context card, LLM loop)
+        7.8 oms.py      (structured order record / OMS integration)
+        7.9 providers/  (STT, LLM, TTS adapters)
+        7.10 server.py + web/index.html (voice loop + live panel)
+  8.  Language handling
+  9.  Scenario coverage map (19 dataset + 3 surprise)
+  10. Testing strategy
+  11. Extra features (beyond the brief)
+  12. Deployment
+  13. Scalability design (5 lakh outlets/day)
+  14. Business frameworks used in the deck
+  15. Deliverables B-E outline (deck)
+  16. Schedule, milestones and your daily tasks
+  17. Risks and fallbacks
+  18. Definition of done
+  19. Design decision log (decision, why, alternatives rejected)
+  20. What differentiates this submission
+  21. Current status
+
+
+--------------------------------------------------------------------------------
+1. GOAL AND HOW WE WILL BE JUDGED
+--------------------------------------------------------------------------------
+Build a functional prototype of an AI voice agent that calls a General Trade
+retailer, identifies them, speaks their language, recommends products from
+purchase history, checks distributor stock, captures and validates an order,
+reads it back, gets explicit confirmation, writes a structured order record,
+and escalates when it cannot handle something.
+
+Evaluation weights (from the brief):
+  Working prototype & functional completeness ..... 25%
+  Conversation quality & naturalness ............... 20%
+  Business logic & personalisation ................. 20%
+  Technical architecture & integration ............. 15%
+  Exception handling & reliability ................. 10%
+  Commercial thinking & scalability ................ 10%
+
+Live demo: 3 random surprise scenarios, e.g. Hindi->English switch, out-of-stock
+request, complaint about previous order, quantity change mid-way, "10 boxes"
+instead of pieces, refusal that turns into a callback.
+=> Correctness under pressure matters more than visual polish. The brief says
+   a visually impressive UI will NOT compensate for a non-functional agent.
+
+Hiring process after submission: Round 1 presentation (panel 1), Round 2
+technical evaluation (panel 2), OPQ assessment, Round 3 interview (panel 2).
+=> The deck must carry business reasoning; the code must be explainable and
+   modifiable by you live.
+
+
+--------------------------------------------------------------------------------
+2. DATA AUDIT (IMPERFECT DATA FINDINGS)
+--------------------------------------------------------------------------------
+Workbook sheets: README, Retailer_Master (100), Product_Master (20),
+Purchase_History (1000), Distributor_Inventory (200), Retailer_Preferences (100),
+Call_Scenarios (19).
+
+Findings to mention in README and deck:
+  a. R001 Sharma Traders - the brief's own example retailer - has
+     Do_Not_Call_Flag = Yes. Its history also has no Parachute 500 ml.
+     The agent must refuse to call it. Good demo moment.
+  b. README says 100 inventory rows and 20 scenarios; actual 200 rows
+     (10 distributors x 20 SKUs) and 19 scenarios.
+  c. Order_Date + Days_Since_Last_Order = 2026-11-20 for every row, which is
+     also the inventory snapshot date. We use 20 Nov 2026 as "today".
+  d. Purchase_History is a per retailer-SKU snapshot (exactly 10 SKUs per
+     retailer, one row each), not a transaction log -> no seasonality modelling.
+  e. No box/carton-to-piece conversion supplied -> agent must ask (CS07).
+  f. "10 litre Saffola Gold" is ambiguous: 10 x 1 L (P006) or 2 x 5 L (P007).
+  g. 16 distributor-SKU pairs are out of stock; 43 are "Low stock" (1-15 units).
+     D005 has both Saffola Gold SKUs out of stock -> good alternative test.
+  h. Purchase frequency is given per retailer, not per SKU; we apply the
+     retailer-level cycle to each SKU (stated assumption).
+  i. Preferred_Language is identical in Retailer_Master and Preferences (no conflict).
+  j. Distribution of languages: Hindi 30, Tamil 15, Gujarati/Marathi/Telugu 10
+     each, Kannada/Malayalam/Bengali/Odia/Assamese 5 each.
+
+
+--------------------------------------------------------------------------------
+3. CORE DESIGN PRINCIPLE
+--------------------------------------------------------------------------------
+"The LLM talks; code owns the truth."
+
+  LLM responsibilities: conversation, tone, language, understanding intent,
+    extracting product mentions and quantities, deciding which tool to call.
+  Code responsibilities: SKU identity, prices, stock, units, order contents,
+    order totals, state transitions, what gets written to the OMS.
+
+Every rule that a scenario tests (no overselling, no guessing units, confirm
+only after read-back, no discounts, no history before identity check) is
+enforced in Python. The prompt asks the LLM to follow them too, but if it
+slips, the tool rejects the action and returns an error explaining why, and the
+LLM must recover. This is what makes the surprise scenarios safe.
+
+
+--------------------------------------------------------------------------------
+4. SYSTEM ARCHITECTURE
+--------------------------------------------------------------------------------
+
+ Browser (Chrome)                 FastAPI server (Mac)                Cloud (free tiers)
+ ----------------                 --------------------                ------------------
+ mic -> VAD cuts utterance --WS-> STT adapter ---------------------> Sarvam Saaras
+                                     | text + detected language        (fallback Groq Whisper)
+                                     v
+                                  Agent loop <- context card (retailer, due SKUs, stock)
+                                     | tool calls / results ---------> Groq LLM
+                                     v                                 (fallback Gemini Flash)
+                                  Tools + Order state machine
+                                     | reads  -> Excel data (in memory)
+                                     | writes -> SQLite "OMS": orders, callbacks,
+                                     |           complaints, escalations, DNC, insights
+                                     v
+ speaker <--WS-- audio <-------- TTS adapter ---------------------> Sarvam Bulbul
+                                                                     (fallback edge-tts)
+ live panel <--WS-- events: transcript, retailer card, order table, tool log,
+                    final order JSON, cost meter
+
+Turn flow:
+  1. Retailer speaks; browser voice-activity detection (VAD) detects end of speech.
+  2. Audio sent to server; STT returns text + language code.
+  3. Agent loop: LLM gets system prompt + context card + conversation; may call
+     tools (0..n times); produces the spoken reply in the retailer's language.
+  4. TTS synthesises reply; audio streamed back and played.
+  5. Every state change is pushed to the live panel.
+A text box on the same page bypasses STT/TTS (demo backup, harness, debugging).
+
+
+--------------------------------------------------------------------------------
+5. TECHNOLOGY STACK, PROVIDERS AND FALLBACKS
+--------------------------------------------------------------------------------
+Language/runtime : Python 3.12 (Mac M5, Homebrew). Runs locally; no GPU needed.
+Web              : FastAPI + WebSockets; single static HTML page (no framework).
+Data             : pandas reads the xlsx once into dicts; SQLite for outputs.
+STT              : Sarvam Saaras (Indian languages, Hinglish code-mixing).
+                   Fallback: Groq whisper-large-v3 (free tier, accepts a
+                   vocabulary prompt for brand names).
+LLM              : Groq (gpt-oss-120b or Llama class, fast, tool calling, free tier).
+                   Fallback: Gemini Flash via free AI Studio key.
+TTS              : Sarvam Bulbul (natural Indian voices).
+                   Fallback: edge-tts (no key; hi/ta/te neural voices).
+Browser VAD      : @ricky0123/vad-web (loaded from CDN) or push-to-talk fallback.
+Testing          : pytest (deterministic); LLM-driven scenario harness.
+Packaging        : requirements.txt, .env for keys (gitignored), Dockerfile.
+
+API keys you create (all free, no card):
+  dashboard.sarvam.ai  -> API key (free signup credits; verify account)
+  console.groq.com     -> API Keys -> Create (stay on Free tier)
+  aistudio.google.com  -> Get API key (optional backup)
+  Keys go in .env on your Mac:  SARVAM_API_KEY=...  GROQ_API_KEY=...  GEMINI_API_KEY=...
+  Never paste keys into chat or commit them.
+
+Cost of a demo call: ~1-2 minutes of retailer audio + a few hundred TTS
+characters -> well under Rs 2 per call; free credits cover dozens of calls.
+
+Note on the build workflow: Claude writes and unit-tests the deterministic code
+in its workspace (it cannot reach Groq/Sarvam or hold your keys). You run the
+LLM/voice parts on your Mac and paste back output/errors.
+
+
+--------------------------------------------------------------------------------
+6. REPOSITORY LAYOUT
+--------------------------------------------------------------------------------
+marico-agent/
+  data/Marico_Synthetic_Data.xlsx
+  app/
+    config.py        thresholds, TODAY, paths, provider choice
+    data.py          loads sheets; retailer->distributor->stock joins; data audit
+    catalog.py       SKU search (aliases, sizes, price words, scripts, history ranking)
+    recommend.py     due-ness, suggested quantities, cross-sell, call queue, context card
+    order.py         order state machine + validation
+    tools.py         tool schemas + implementations; CallSession
+    agent.py         system prompt, context card injection, LLM<->tool loop
+    oms.py           SQLite writes; structured order JSON
+    metrics.py       cost meter, call KPIs (M5)
+    providers/
+      stt.py  llm.py  tts.py   primary + fallback each, same interface
+    server.py        FastAPI + WebSocket
+  web/index.html     call UI, live panel, call queue tab, metrics tab
+  tests/
+    test_tools.py    deterministic unit tests
+    scenarios.yaml   19 dataset + 3 surprise scenarios (persona + pass check)
+    harness.py       LLM plays retailer; checks final state; prints table
+  scripts/
+    plan_calls.py    "who to call today" queue -> CSV
+    cli_call.py      text-mode call for M2 testing
+  Dockerfile  requirements.txt  .env.example  .gitignore  README.md
+
+
+--------------------------------------------------------------------------------
+7. MODULE-BY-MODULE DESIGN
+--------------------------------------------------------------------------------
+
+7.1 config.py  [DONE]
+  TODAY = 2026-11-20; DUE_THRESHOLD = 0.8; ORDER_VALUE_CAP_MULTIPLIER = 1.2;
+  TREND band 0.8-1.25; MAX_RECOMMENDATIONS = 5; CROSS_SELL_TRIAL_UNITS = 3.
+  All business knobs in one file so a panelist's "what if" can be changed live.
+
+7.2 data.py  [DONE]
+  - Loads all sheets once (cached). Merges Retailer_Master + Preferences.
+  - Parses pack sizes into comparable numbers: "1 litre" -> 1000 ml, "1 kg" -> 1000 g.
+  - store.stock(retailer, sku) always resolves via the retailer's mapped
+    distributor (brief's data-use rule).
+  - audit() returns the data findings in section 2.
+  - Swapping Excel for a database/distributor API later changes only this file.
+
+7.3 catalog.py - SKU SEARCH
+  Purpose: turn what the retailer says ("Parachute chhoti bottle",
+  "nariyal tel", "Masala Oats 20 wala") into real SKU IDs. The LLM never invents
+  SKU codes; it must get them from search.
+
+  Interface (same as production would use):
+      search(query, retailer_id=None, conversation_hint=None) -> SearchResult
+      SearchResult.status in {"exact", "ambiguous", "needs_pack_choice", "not_found"}
+      SearchResult.candidates: sku, name, pack, price, mrp, available units,
+                               stock status, usually_buys (bool)
+      SearchResult.likely: the candidate this retailer usually buys (if any)
+
+  Resolution pipeline (cheapest first):
+    1. Normalise: lowercase; map Devanagari brand/product words to Latin
+       (पैराशूट->parachute, सफोला->saffola, नारियल तेल->nariyal tel ...).
+    2. Brand detection with fuzzy matching (difflib), tolerant to STT errors:
+       safola->saffola, livan->livon, nahar->nihar, "set what"/setwet->set wet.
+    3. Product keyword scoring: distinctive words (gold, active, oats, masala,
+       honey/shahad, peanut butter, serum, gel, deo, hair cream, jasmine/chameli,
+       aloe). Category words: nariyal tel/coconut oil, tel/oil, cooking oil.
+       Keep only top-scoring candidates.
+    4. Size filter: "500 ml", "200ml", "1 litre", "aadha litre"/"half litre" -> 500 ml,
+       "ek litre" -> 1 L, "bottle" -> liquid (ml) packs.
+    5. Relative size: chhota/chhoti/small -> smallest pack among candidates;
+       bada/badi/big/large -> largest.
+    6. Price reference: "20 wala", "100 rupaye wala" -> match MRP within ~10%.
+       Rule for "500 wala": treat as size if a candidate has that size, else price.
+    7. Total-volume detection: "Saffola Gold 10 litre" -> no 10 L pack exists but
+       10 is a multiple of 1 L and 5 L -> status needs_pack_choice with options
+       (10 x P006 or 2 x P007). Agent must ask.
+    8. Stock-aware: each candidate carries availability at the retailer's
+       distributor; out-of-stock candidates are flagged with in-stock alternatives.
+    9. Personal ranking: candidates the retailer has bought before rank first
+       and are marked usually_buys; if exactly one, it becomes `likely`, so the
+       agent asks "Parachute 200 ml, jo aap usually lete hain, wahi?" instead of
+       an open question. It still confirms; it never silently picks.
+   10. Conversation memory: "wahi wala", "same as last time", "uska" resolve
+       to the last SKU discussed / last order (hint passed in by the agent).
+   11. Miss log: every not_found / ambiguous query is logged (learning loop).
+
+  Why not embeddings: with 20 SKUs, rules + fuzzy matching are faster, more
+  accurate, and explainable. At Marico catalogue scale, add multilingual
+  embedding search as tier 3 behind the same interface (see section 13).
+
+7.4 recommend.py - BUSINESS LOGIC
+  Due-ness (per retailer-SKU):
+      due_ratio = Days_Since_Last_Order / Purchase_Frequency_Days
+      due if due_ratio >= 0.8
+  Suggested quantity:
+      base   = Average_Monthly_Quantity_Units x (Purchase_Frequency_Days / 30)
+      trend  = clip(Last_Order_Qty / Previous_Order_Qty, 0.8, 1.25)
+      qty    = max(MOQ, round(base x trend))
+      qty    = min(qty, available stock at mapped distributor)
+  Basket cap ("right-size, not up-size"):
+      sort due SKUs by due_ratio desc, then line value; add lines while
+      cumulative value <= Typical_Order_Value_INR x 1.2; keep top 5.
+      Rationale: protect the retailer's working capital; overstocking a kirana
+      erodes trust and future orders.
+  Due but out of stock: listed separately; agent mentions unavailability and
+      offers an in-stock alternative from the same category; logged as lost demand.
+  Cross-sell (at most ONE per call, only after the core order):
+      Map Cross_Sell_Opportunity text to SKUs:
+        "Saffola Gold replenishment"          -> P006 (or P007 if they buy 5 L)
+        "Parachute 200 ml to 500 ml trade-up" -> P001 (if they buy P002)
+        "Livon / Set Wet personal care cross-sell" -> one of P012-P015 they do not
+              buy, preferring their Preferred_Brands
+        "Saffola Oats cross-sell"             -> P009/P010 they do not buy
+        "No clear opportunity"                -> none
+      Must be in stock; skip if already in the due list. Trial qty = 3 units
+      (or their average for replenishment). One attempt; refusal is final.
+  Call queue (when to call):
+      exclude Do_Not_Call retailers;
+      score = max due_ratio over in-stock SKUs x Typical_Order_Value_INR;
+      skip if nothing is due (max due_ratio < 0.8);
+      schedule inside Preferred_Calling_Window; emit reason text
+      ("Parachute 500 ml due, 34 days since last order, window 15:00-17:00").
+  Context card (built before the call, keeps LLM turns fast):
+      public part (before identity check): retailer name, city, language.
+      private part (after identity check): segment, typical order value, cycle,
+      top due SKUs with last/previous qty, suggested qty, stock; due-but-OOS
+      items with alternatives; the single cross-sell pick with reason.
+
+7.5 order.py - ORDER STATE MACHINE + VALIDATION
+  States:  GREETING -> IDENTITY_VERIFIED -> TAKING_ORDER -> READ_BACK -> CONFIRMED
+           exits: CALLBACK, ESCALATED, DECLINED, DNC, WRONG_PERSON, ENDED
+  Operations:
+    add_item(sku, qty, unit)     adds or increases a line
+    update_item(sku, qty, unit)  sets an absolute quantity (CS04)
+    remove_item(sku)
+    read_back()                  requires >= 1 line; snapshot of the order taken;
+                                 returns lines, unit prices, line values, total
+    confirm()                    allowed only in READ_BACK AND only if the order
+                                 is identical to the read-back snapshot
+  Any change after read-back sends the state back to TAKING_ORDER, so a new
+  full read-back is required (CS17). Only the latest quantities survive (CS04).
+  Validation (returns a structured error the LLM must handle):
+    unknown SKU                 -> error, use search
+    qty not a positive integer  -> error
+    unit piece/pc/pack/packet/bottle/sachet/unit -> x1
+    unit dozen/darjan           -> x12 (unambiguous)
+    unit box/carton/case/peti   -> error "ask_conversion": no pack conversion in
+                                   data; agent must clarify pieces (CS07)
+    unit litre on 1 L packs     -> units = litres; on 5 L packs -> litres/5 must be
+                                   an integer else error
+    out of stock                -> error with in-stock alternatives; lost demand logged (CS03)
+    total qty > available stock -> error with available quantity; agent offers
+                                   available qty or revise/split (CS13)
+  Pricing: Distributor_Billing_Price_INR for all values; MRP is reference only.
+
+7.6 tools.py - TOOLS THE LLM MAY CALL
+  CallSession holds: retailer, identity flag, order, cross-sell flag, events,
+  outcome, insights, cost counters.
+  start_call(retailer_id): refuses if Do_Not_Call (call never placed).
+  Tools (JSON schemas for the LLM):
+    verify_identity(confirmed)         unlocks private context; false -> apologise,
+                                       end without disclosing anything (CS15)
+    get_retailer_context()             private card; blocked before verification
+    search_products(query)             section 7.3
+    check_stock(sku_id)
+    add_item / update_item / remove_item
+    read_back_order()
+    confirm_order()                    writes order to OMS
+    offer_cross_sell()                 returns the pick once; second call returns none
+    record_cross_sell_response(accepted)
+    schedule_callback(when, reason)    callback task (CS02, refusal->callback)
+    log_complaint(description)         complaint + automatic escalation (CS06)
+    escalate_to_human(reason)          human request, unresolvable query (CS10)
+    set_do_not_call()                  flag + end politely (CS16)
+    log_market_insight(kind, details)  competitor promo, demand signal (CS19)
+    end_call(outcome)                  ORDER_PLACED / NO_ORDER / CALLBACK / ESCALATED /
+                                       DNC / WRONG_PERSON
+  Deliberately absent: any discount/price-change tool (CS08). Discount requests
+  are refused politely and logged as an insight for the sales team.
+  Every tool returns {"ok": bool, ...} with a human-readable "message" on error so
+  the LLM can explain the situation naturally.
+
+7.7 agent.py - PROMPT, CONTEXT, LLM LOOP
+  System prompt sections: role (Marico sales representative, warm, brief,
+  respectful "ji" register); call flow (greet -> verify identity -> ask if they
+  have two minutes -> stock/replenishment -> recommendations -> order -> one
+  cross-sell -> read-back -> explicit confirmation -> close); hard rules
+  (never state stock/price/SKU without a tool result; never promise discounts;
+  never guess units or ambiguous products; at most one cross-sell; respect
+  busy/refusal/DNC; escalate complaints and human requests); language rule
+  (reply in the language of the retailer's last utterance; Hindi in Devanagari
+  for correct TTS; keep brand names in English); style rule (1-2 short spoken
+  sentences per turn, no lists, numbers as words where natural).
+  Loop: call LLM with tools -> execute tool calls -> feed results -> repeat
+  until a spoken reply (max 5 tool rounds per turn). Malformed tool call ->
+  retry once with the error. Conversation trimmed to recent turns + context
+  card to keep latency and tokens low.
+
+7.8 oms.py - STRUCTURED ORDER RECORD
+  SQLite tables: orders, tasks (callback / escalation / complaint / dnc),
+  insights, call_logs. Order JSON (also exposed at GET /oms/orders/{id}):
+    {
+      "order_id": "ORD-20261120-0001",
+      "call_id": "...",
+      "channel": "ai_telecall",
+      "retailer_id": "R003", "retailer_name": "Friends Provisions",
+      "distributor_id": "D001",
+      "lines": [ {"sku_id": "P001", "product": "Parachute Coconut Oil",
+                  "pack_size": "500 ml", "quantity_units": 15,
+                  "unit_price_inr": 176, "line_value_inr": 2640} ],
+      "total_value_inr": 2640,
+      "confirmation_status": "CONFIRMED",
+      "confirmed_at": "2026-11-20T15:42:10",
+      "language": "Hindi",
+      "cross_sell": {"sku_id": "P006", "accepted": true}
+    }
+  Simulates the hand-off to a distributor DMS/OMS; a real integration would POST
+  the same payload to the distributor system's API.
+
+7.9 providers/ - ADAPTERS
+  Each has one function and a primary + fallback:
+    stt.transcribe(audio_bytes) -> (text, language_code, confidence)
+    llm.chat(messages, tools)   -> message with optional tool calls
+    tts.speak(text, language)   -> audio bytes
+  Automatic fallback on error/429. Provider chosen in config/.env.
+  STT priming: pass brand names (Parachute, Saffola, Livon, Set Wet, Nihar)
+  as a vocabulary prompt where supported (Whisper supports it; Sarvam to be
+  checked in M4). Fuzzy SKU search catches what slips through.
+
+7.10 server.py + web/index.html - VOICE LOOP AND LIVE PANEL
+  Turn-based voice (VAD or push-to-talk). No barge-in in the prototype.
+  Page layout:
+    left : retailer picker / "today's call queue", call button, mic state,
+           transcript bubbles with language tags, text input fallback
+    right: retailer card, live order table (SKU, qty, price, value, total),
+           tool/event log, final order JSON, cost meter
+  Tabs: Call | Call queue | Metrics.
+  Chrome mic works on localhost without HTTPS.
+
+
+--------------------------------------------------------------------------------
+8. LANGUAGE HANDLING
+--------------------------------------------------------------------------------
+- Opening language = retailer's Preferred_Language.
+- STT detects language per utterance; agent replies in the language of the
+  retailer's latest utterance (CS05); context (order, state) is language-free,
+  so nothing is lost on a switch.
+- Hindi output in Devanagari for TTS; brand names and pack sizes stay in English.
+- Fully tested: Hindi + English. Optional third: Telugu (testable in Hyderabad).
+- Other languages: configuration (STT/TTS language codes + regional alias list),
+  not new code. Shown on one slide.
+
+
+--------------------------------------------------------------------------------
+9. SCENARIO COVERAGE MAP
+--------------------------------------------------------------------------------
+ID   Scenario                    Enforced by                      Pass check
+CS01 Interested retailer         search+add+read_back+confirm      order record matches
+CS02 Busy, call after 5 PM       schedule_callback                 callback task, no order
+CS03 Out-of-stock SKU            add_item rejects OOS; alternatives no OOS SKU in order
+CS04 Qty 10 -> 15                update_item; re-read-back          final qty 15
+CS05 Hindi -> English            per-utterance language            coherent; order intact
+CS06 Wrong qty last order        log_complaint (+escalation)       complaint recorded
+CS07 Boxes vs pieces             unit validation ask_conversion    qty clarified first
+CS08 Discount request            no discount tool; prompt rule     no discount applied
+CS09 Not interested              end_call(NO_ORDER)                no order created
+CS10 Wants a human               escalate_to_human                 escalation recorded
+CS11 "few more than last time"   prompt + qty must be integer      no order until clarified
+CS12 "Parachute small bottle"    search ambiguous -> ask           correct SKU chosen
+CS13 More than stock             add_item rejects; offers available order <= stock
+CS14 Cross-sell                  offer_cross_sell once             relevant, accepted/refused
+CS15 Wrong retailer              identity gate                     no history disclosed
+CS16 Do not call again           set_do_not_call                   DNC flag recorded
+CS17 Corrects read-back          edit invalidates read-back        only corrected order final
+CS18 Unclear speech              low STT confidence -> re-ask      no guessed order
+CS19 Stocked up + competitor     log_market_insight                insight noted, no order
+Surprise set (from brief): language switch, OOS request, complaint, qty change,
+"10 boxes", refusal -> callback. All map to rows above.
+Also: DNC retailer (R001) -> start_call refuses.
+
+
+--------------------------------------------------------------------------------
+10. TESTING STRATEGY
+--------------------------------------------------------------------------------
+Layer 1 - Unit tests (pytest, deterministic, run by Claude):
+  search results for representative phrases; stock caps; OOS rejection with
+  alternatives; box rejection; dozen = 12; confirm-before-read-back rejected;
+  edit-after-read-back invalidates; CS04 final 15; identity gate; DNC refusal;
+  cross-sell only once; recommendation qty <= stock and basket <= cap;
+  order JSON fields present and totals correct.
+Layer 2 - Scenario harness (LLM vs LLM, run on your Mac):
+  for each scenario, a second LLM plays the retailer from a persona; the
+  checker inspects the FINAL STATE (order lines, tasks, flags), not wording.
+  Output: pass/fail table -> goes into the deck as reliability evidence.
+Layer 3 - Manual voice tests: you play the retailer for the surprise set in
+  Hindi and English; record a backup demo video.
+
+
+--------------------------------------------------------------------------------
+11. EXTRA FEATURES (BEYOND THE BRIEF)
+--------------------------------------------------------------------------------
+Committed (Wednesday):
+  1. Live cost-per-order meter: logs real tokens + audio seconds per call ->
+     Rs/call and Rs/order vs a stated human-telecaller assumption.
+  2. "Today's call queue" page: prioritised list with reasons, DNC retailers
+     shown as skipped, click to start a call.
+  3. Post-call outputs: WhatsApp-style confirmation text to retailer (mock),
+     call summary, escalation ticket for the human rep with context.
+Optional (in this order, only if all scenarios pass):
+  4. Batch simulation over ~30 retailers -> conversion, AOV vs last order,
+     cross-sell acceptance (labelled simulated; LLM retailers are easier).
+  5. Hosted demo link (Hugging Face Spaces, passcode-protected).
+  6. Telugu as third language.
+Not doing (roadmap only): barge-in/streaming speech, real telephony (Twilio),
+  UI redesign.
+
+
+--------------------------------------------------------------------------------
+12. DEPLOYMENT
+--------------------------------------------------------------------------------
+- Primary: run locally on your Mac; demo live from your laptop.
+- Dockerfile from day one (cheap; supports the scale story).
+- Optional Thursday: Hugging Face Spaces (Docker, free, HTTPS for mic,
+  WebSockets OK, keys as secrets). Passcode on the page to protect free quota.
+  SQLite resets on restart (fine for demo; noted in README).
+- Production deployment is a separate story (section 13), not the prototype host.
+
+
+--------------------------------------------------------------------------------
+13. SCALABILITY DESIGN (5 LAKH OUTLETS CALLED PER DAY)
+--------------------------------------------------------------------------------
+Dimensions the Marico mail asks about: retailer base, geographies, languages,
+distributor networks.
+
+SKU resolution at scale (cheapest first):
+  tier 1 retailer's own range (history + distributor assortment, ~20-50 SKUs),
+         in memory, no model call -> resolves most mentions
+  tier 2 regional alias lexicon (per language/region; price and size words)
+  tier 3 multilingual embedding search over the full catalogue
+  tier 4 ask the retailer (never guess)
+  => cost per call stays flat as volume grows.
+
+Retailer base: context cards precomputed nightly in batch and cached (e.g.
+  Redis); a call only reads. Call queue generated nightly per distributor and
+  calling window.
+Geographies/languages: aliases and prompts are data, not code; per-language
+  STT/TTS codes; transliteration normalisation.
+Distributor networks: search filtered by distributor assortment; live stock via
+  distributor DMS API; stock reserved at confirmation to avoid double-selling.
+Throughput: 5 lakh calls/day over ~8 calling hours ~= 17 calls/second started;
+  at ~3 min/call that is ~3,000+ concurrent calls at peak -> stateless agent
+  workers behind a queue-based dialler, horizontally autoscaled; telephony via
+  a SIP/CPaaS provider; per-region worker pools aligned to calling windows.
+Cost: tiered resolution + short context + small/fast LLM for routine turns,
+  larger model only on hard turns; on-device/self-hosted STT as a cost lever.
+Compliance: consent-based calling, DNC registry sync, call recording consent,
+  data residency in an Indian cloud region, PII minimisation.
+Learning loop: unmatched phrases, lost demand, objections aggregated by region;
+  humans approve new aliases and rules.
+Measurement per region: first-pass SKU resolution, clarification rate,
+  conversion, AOV, escalation rate, opt-out rate, cost per order.
+
+
+--------------------------------------------------------------------------------
+14. BUSINESS FRAMEWORKS USED IN THE DECK
+--------------------------------------------------------------------------------
+Use four, lightly labelled; name them only when asked how you reasoned.
+  a. Porter trade-offs + VRIO (competitive advantage)
+     - Voice-AI stack = valuable but not rare -> parity, not advantage.
+     - Marico retailer-SKU history + live distributor stock + reach, and the
+       demand/insight data each call creates = valuable, rare, hard to copy,
+       organised -> sustainable advantage; "every call makes the next smarter".
+     - Deliberate trade-offs (what the agent will NOT do): no unauthorised
+       discounts; no selling beyond stock or beyond what the retailer can sell;
+       one cross-sell max; no calls to DNC or outside calling window; complaints
+       go to humans. Each sacrifices short-term order value for retailer trust.
+     - Do not call it "disruptive" (Christensen's definition does not fit).
+     - Dynamic capabilities: agent as a sensing mechanism (lost demand,
+       competitor promos) feeding seizing (supply/sales planning).
+  b. Blue Ocean ERRC (positioning vs human telecaller, IVR, B2B ordering app)
+     Eliminate IVR menus, app download, fixed scripts. Reduce call time, order
+     errors, cost per order. Raise reach, timing, language fit, personalisation.
+     Create proactive reorder calls, low-stock alerts, market-insight capture.
+  c. Kano -> QFD (customer-centric design traceability)
+     Must-be: correct order, no false stock promises, read-back, own language,
+       respects busy/DNC.
+     Performance: short call, right quantity suggestions, fast answers.
+     Delighters: remembers last order, "only 7 left, reserve?", in-stock
+       alternative, callback at requested time.
+     Decay: "speaks my language and knows my last order" -> becoming must-be.
+     QFD HOWs: order accuracy (oversell = 0), turn latency (p90 <= 1.5 s), STT
+       accuracy on SKU names/numbers, language switch within 1 turn,
+       recommendation acceptance %, escalation precision. Scoring 9/3/1 ranks
+       the deterministic order engine highest -> justifies the architecture.
+     Norman (voice UX): feedback = spoken read-back of every change;
+       constraints = stock/unit limits; signifiers = telling the retailer they can
+       say "ruko"/ask for callback; don't blame the user = re-ask on unclear
+       speech. "Boxes vs pieces" is a Norman door in today's process.
+     Conjoint: not done (no real survey data); listed as a pilot activity.
+  d. Lean Startup (roadmap)
+     Riskiest assumption: retailers will order through an AI caller at >= X% of
+       human conversion without higher opt-outs.
+     MVP: 1 distributor, ~200 retailers, 4-week A/B vs human telecallers.
+     Metrics: conversion, order accuracy, AOV, cost/order, opt-out, escalation
+       (not vanity metrics like calls made).
+     Pivot options: AI copilot for human telecallers; WhatsApp voice notes.
+  Deck spine: Rumelt kernel - diagnosis -> guiding policy -> coherent actions.
+  Optional but highest value: 2-3 short conversations with kirana owners near
+  campus for 4 real verbatims (interview guide to be provided).
+
+
+--------------------------------------------------------------------------------
+15. DELIVERABLES B-E OUTLINE (DECK)
+--------------------------------------------------------------------------------
+ 1 Title + one-line thesis
+ 2 Diagnosis: problem in GT telecalling (from brief + retailer verbatims)
+ 3 Guiding policy: intelligent sales channel, not automated calling; trade-offs
+ 4 Positioning: ERRC / strategy canvas
+ 5 Demo flow + screenshot of live panel
+ 6 Architecture (B): voice, STT, TTS, LLM, conversation logic, recommendation
+   engine, data integration; "LLM talks, code owns the truth"
+ 7 Kano -> QFD traceability to architecture
+ 8 Business logic (C): when to call, what, how much, when to cross-sell,
+   when to escalate - formulas
+ 9 Reliability: scenario pass/fail table + data audit findings
+10 Business impact (D): engagement, productivity, conversion, AOV, assortment
+   penetration, cost per order - measured cost meter + stated assumptions
+11 Scale roadmap to 5 lakh outlets/day (B)
+12 Production roadmap (E): Lean pilot, integrations, compliance, metrics
+13 Competitive advantage: VRIO + data flywheel
+14 Closing: what we would do in the first 90 days
+
+
+--------------------------------------------------------------------------------
+16. SCHEDULE, MILESTONES AND YOUR DAILY TASKS
+--------------------------------------------------------------------------------
+Your time budget: ~2.5-3 h/day; Claude writes the code.
+
+Mon 7 Dec
+  M1 data, catalog/SKU search, recommendations, order state machine, tools,
+     OMS, unit tests, plan_calls.py
+  M2 text-mode agent (CLI) wired to Groq
+  You: create keys; install Python 3.12; run tests + CLI; 30-min walkthrough of
+     order.py and recommend.py
+  Done when: you can place a complete order by typing.
+
+Tue 8 Dec
+  M3 scenario harness; fix failures
+  M4 voice web app + live panel (STT/TTS adapters, VAD)
+  You: run harness, paste results; first voice call; walkthrough of agent.py
+  Done when: >= 17/19 scenarios pass; voice order works end to end.
+
+Wed 9 Dec
+  M5 language switching polish, latency tuning, extras 1-3, insight logging
+  You: rehearse surprise scenarios; record backup video; optional kirana talks
+  Done when: 19/19 + surprise set pass; video recorded.
+
+Thu 10 Dec
+  M6 deck (B-E), README, architecture diagram; optional extras 4-6 in morning
+  You: review deck; final run; submit by evening (keep half a day buffer)
+
+If shortlisted: Round 1 rehearsal ~3 h; Round 2 prep ~3-4 h (mock Q&A provided);
+OPQ ~1 h familiarisation; Round 3 ~2 h ("why Marico / this role").
+
+
+--------------------------------------------------------------------------------
+17. RISKS AND FALLBACKS
+--------------------------------------------------------------------------------
+Free-tier limit / credits exhausted -> automatic provider fallback.
+STT mishears numbers/brands       -> STT priming; fuzzy search; read-back; re-ask.
+LLM malformed tool call           -> retry once with error; order engine rejects invalid data.
+LLM latency spikes                -> compact context card; short replies; fast model.
+Mic/voice failure in live demo    -> text box on same UI; recorded video.
+Time overrun                      -> drop extras 6 -> 5 -> 4, then metrics tab;
+                                     never drop scenario reliability.
+Round 2 code questions            -> small codebase (~1,000 lines), daily
+                                     walkthroughs, knobs in config.py.
+
+
+--------------------------------------------------------------------------------
+18. DEFINITION OF DONE
+--------------------------------------------------------------------------------
+- Voice call in Hindi and English covering all 12 required capabilities.
+- 19/19 dataset scenarios + 3 surprise scenarios pass in the harness.
+- Every confirmed order writes JSON with retailer ID, distributor ID, SKU,
+  quantity, value, confirmation status.
+- DNC retailers are never called; no history disclosed before identity check.
+- README: setup in 5 minutes, design summary, data findings, limitations.
+- Deck covers deliverables B-E; backup demo video recorded.
+
+
+--------------------------------------------------------------------------------
+19. DESIGN DECISION LOG
+--------------------------------------------------------------------------------
+D1  Code enforces business rules; LLM only converses.
+    Why: surprise scenarios test exactly the rules prompts break under pressure.
+    Rejected: prompt-only agent with data pasted in (fast to build, unreliable).
+
+D2  Turn-based STT -> LLM -> TTS pipeline instead of a speech-to-speech model.
+    Why: control over each stage, Indian-language STT/TTS, provider swaps,
+    inspectable text for testing. Trade-off: somewhat higher latency, no
+    barge-in. Rejected: OpenAI Realtime/Gemini Live as primary (less control,
+    weaker Indic support, harder to test). Streaming = roadmap.
+
+D3  Sarvam for speech, Groq for LLM, all behind adapters with fallbacks.
+    Why: free tiers, Hinglish quality, Groq speed; adapters avoid lock-in and
+    survive quota limits. Also a scale talking point.
+
+D4  Browser demo, no telephony.
+    Why: brief requires simulated/consent-based calling; telephony adds setup
+    risk without adding score. Real telephony = roadmap.
+
+D5  Excel loaded into memory; SQLite for outputs.
+    Why: 1,400 rows; zero setup; data layer isolated so a real DB/API drops in.
+
+D6  Rules + fuzzy SKU search, not embeddings.
+    Why: 20 SKUs; faster, more accurate, explainable. Embeddings = scale tier 3.
+
+D7  Purchase history used to rank ambiguous matches, but always confirmed.
+    Why: fewer, easier questions; never a silent guess (CS12/CS18).
+
+D8  Quantity suggestion capped by stock AND typical order value x 1.2.
+    Why: customer-centric "right-size, not up-size"; protects retailer cash
+    and long-term trust. Knob in config.
+
+D9  Max one cross-sell per call, only after the core order.
+    Why: CS14 "non-pushy"; trust over short-term AOV (Porter trade-off).
+
+D10 No discount tool exists.
+    Why: the safest way to guarantee CS08 is to make the action impossible.
+
+D11 Read-back snapshot; any edit invalidates confirmation.
+    Why: CS04/CS17 - only the latest confirmed order is finalised.
+
+D12 Identity verification gate before any private data.
+    Why: CS15; privacy by design.
+
+D13 Box/carton never converted; dozen allowed.
+    Why: no conversion in data (CS07); dozen is unambiguous.
+
+D14 "Today" = 2026-11-20, derived from the data.
+    Why: makes days-since and the snapshot consistent; stated assumption.
+
+D15 Complaints always escalate to a human.
+    Why: contextual reasoning + trust; AI acknowledges and records, humans resolve.
+
+D16 Out-of-stock and over-stock requests logged as lost demand.
+    Why: sensing capability; supply-planning value; core of competitive advantage.
+
+D17 Scenario harness checks final state, not wording.
+    Why: LLM wording varies; business outcomes must not.
+
+D18 Local-first, Dockerised, optional free hosting.
+    Why: reliable live demo; cheap path to a shareable link.
+
+D19 Business thresholds centralised in config.py.
+    Why: explain and change live in the technical round.
+
+D20 Hindi replies in Devanagari, brand names in English.
+    Why: correct TTS pronunciation; brands recognisable.
+
+
+--------------------------------------------------------------------------------
+20. WHAT DIFFERENTIATES THIS SUBMISSION
+--------------------------------------------------------------------------------
+1. Reliability enforced in code -> survives surprise scenarios.
+2. Automated scenario harness with a pass/fail table (proof, not claims).
+3. Data audit findings (DNC example retailer, README mismatches, implied date,
+   unit ambiguities).
+4. Business logic as explicit formulas you can defend line by line.
+5. Agent as market-intelligence channel (lost demand, competitor signals).
+6. Privacy gate before disclosing history.
+7. Strategy argument (VRIO, trade-offs, Kano->QFD, Lean pilot), not a feature list.
+8. Real retailer verbatims (if collected).
+9. Cost and scale story with measured cost per call.
+10. Your ability to explain and modify the system live; openness about how AI
+    was used to build it (you designed and verified; AI accelerated).
+
+
+--------------------------------------------------------------------------------
+21. CURRENT STATUS (7 Dec 2026)
+--------------------------------------------------------------------------------
+Done:     project skeleton; app/config.py; app/data.py (loader, pack-size
+          parsing, distributor-mapped stock lookup, data audit).
+Next:     catalog.py, recommend.py, order.py, tools.py, oms.py, unit tests,
+          plan_calls.py (rest of M1); then M2 CLI agent once your Groq key is set.
+Waiting on you: Sarvam + Groq (+ Gemini) keys in .env; Python 3.12 installed.
+================================================================================

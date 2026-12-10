@@ -250,7 +250,7 @@ def test_only_hindi_and_english_come_out(monkeypatch):
     from app import config
     from app.language import detect, allowed, requested_unsupported
     assert detect("दहा पीस पाठवा", "Marathi") == "Marathi"
-    assert detect("ಹಾಂ ಕರ್ದೋ", "Kannada") == "English" and allowed("Tamil") == "English"
+    assert allowed("Tamil") == "English"                      # no tamil_lines.json yet
     monkeypatch.setattr(config, "ENABLED_LANGUAGES", ("hi", "en"))
     assert detect("दहा पीस पाठवा", "Marathi") == "Hindi"
     assert requested_unsupported("मराठीत बोला") == "Marathi"
@@ -259,10 +259,10 @@ def test_only_hindi_and_english_come_out(monkeypatch):
 def test_reply_language_hint_sent_but_not_stored(oms):
     chat = scripted("Sure, how many pieces?")
     a = Agent("R003", oms, chat=chat)
-    a.respond("I want Parachute coconut oil 500 ml")
+    a.respond("I want to order Parachute coconut oil 500 ml")         # 4 real English words: switch
     assert a.session.language == "English"
-    assert "Reply in English" in chat.seen[0]["messages"][-1]["content"]
-    assert all("Reply in" not in str(m.get("content")) for m in a.messages[1:])
+    assert "[retailer is speaking English: reply in English]" in chat.seen[0]["messages"][-1]["content"]
+    assert all("retailer is speaking" not in str(m.get("content")) for m in a.messages[1:])
 
 
 def test_hangup_closes_call_honestly(oms):
@@ -598,7 +598,7 @@ def test_name_from_transcript_not_used(oms):
 @pytest.mark.parametrize("heard", ["Aa cheppandi", "Avunu cheppandi", "avunu", "sare", "ho", "haa", "aamaam",
                                    "sari", "howdu", "अवुनु", "हो"])
 def test_regional_affirmatives_verify_shop(oms, heard):
-    a = Agent("R003", oms, chat=scripted("ठीक है जी।"))
+    a = Agent("R003", oms, chat=scripted("ठीक है जी।", "సరే అండి."))   # 2nd: rewrite if the turn switched to Telugu
     a.opening()
     a.respond(heard)
     assert a.session.identity_verified
@@ -627,9 +627,9 @@ def test_regional_no_blocks_and_declines_suggestion(oms, heard):
 
 
 def test_wrong_number_is_not_a_complaint(oms):
-    a = Agent("R003", oms, chat=scripted("माफ़ कीजिए जी, धन्यवाद।"))
+    a = Agent("R003", oms, chat=scripted("Sorry for the trouble, thank you."))
     a.opening()
-    a.respond("Sorry, wrong number.")
+    a.respond("Sorry, wrong number.")                                    # 3 real English words: English
     assert not any(e["kind"] in ("complaint", "complaint_auto_logged") for e in a.session.events)
     assert not [t for t in oms.tasks(a.session.call_id) if t["kind"] == "complaint"]
 
@@ -637,8 +637,8 @@ def test_wrong_number_is_not_a_complaint(oms):
 def test_confirmation_starts_with_a_short_sentence(oms):
     from app import tools
     s = Agent("R003", oms, chat=scripted()).session
-    assert tools.spoken_confirmation(s, "English").startswith("Your order is confirmed. ")
-    assert tools.spoken_confirmation(s, "Hindi").startswith("आपका ऑर्डर कन्फ़र्म हो गया है। ")
+    assert tools.spoken_confirmation(s, "English") == "Your order is confirmed. Total 0 rupees. Thank you!"
+    assert tools.spoken_confirmation(s, "Hindi") == "आपका ऑर्डर कन्फ़र्म हो गया है। कुल 0 रुपये। धन्यवाद जी!"
 
 
 def test_complaint_logged_by_code_in_one_llm_round(oms):
@@ -668,9 +668,9 @@ def test_busy_turn_note_proposes_usual_time(oms):
     assert context_card("R003", True)["callback_suggestion"]["English"] == "tomorrow around 4 PM"
 
 
-@pytest.mark.parametrize("text,lang", [("Telugu lo matladandi, Telugu mein baat karo", "Telugu"),
-                                       ("Can you speak Tamil?", "Tamil"), ("कन्नड़ में बात कीजिए", "Kannada"),
-                                       ("తెలుగులో మాట్లాడండి", "Telugu"), ("தமிழில் பேசுங்கள்", "Tamil"),
+@pytest.mark.parametrize("text,lang", [("Telugu lo matladandi, Telugu mein baat karo", None),
+                                       ("Can you speak Tamil?", "Tamil"), ("तमिल में बात कीजिए", "Tamil"),
+                                       ("తెలుగులో మాట్లాడండి", None), ("தமிழில் பேசுங்கள்", "Tamil"),
                                        ("Parachute 10 bhejo", None), ("haan bolo", None)])
 def test_unsupported_language_request_detected(text, lang):
     from app.language import requested_unsupported
@@ -680,20 +680,21 @@ def test_unsupported_language_request_detected(text, lang):
 def test_unsupported_language_creates_human_callback_on_visit_list(oms):
     from app.insights import visit_list
     a = _verified(oms)
-    reply = a.respond("Can you speak Telugu?")
+    reply = a.respond("Can you speak Tamil?")
     tasks = [t for t in oms.tasks(a.session.call_id) if t["kind"] == "language_callback"]
-    assert len(tasks) == 1 and tasks[0]["language"] == "Telugu"
-    assert ("Sorry" in reply or "माफ़" in reply) and ("Telugu" in reply or "तेलुगु" in reply)
+    assert len(tasks) == 1 and tasks[0]["language"] == "Tamil"
+    assert ("Sorry" in reply or "माफ़" in reply) and ("Tamil" in reply or "तमिल" in reply)
     assert "?" not in reply and a.ended and a.session.outcome == "CALLBACK"
     row = [v for v in visit_list(oms) if v["retailer_id"] == "R003"][0]
-    assert "Call back in Telugu (human)" in row["reasons"]
+    assert "Call back in Tamil (human)" in row["reasons"]
 
 
-def test_telugu_handoff_avunu_cheppandi_then_telugulo_matladandi(oms):
-    """Live bug (CALL-551d0927): R034 confirms with 'Avunu cheppandi', then asks 'Telugulo matladandi'.
-    Must apologise once, promise a Telugu colleague, log the visit-list task, and end politely without
-    asking further questions in English."""
+def test_telugu_handoff_avunu_cheppandi_then_telugulo_matladandi(oms, monkeypatch):
+    """When 'te' is disabled in ENABLED_LANGUAGES, R034 confirms with 'Avunu cheppandi', then asks
+    'Telugulo matladandi': must hand off to human callback and end politely without English nagging."""
+    from app import config
     from app.insights import visit_list
+    monkeypatch.setattr(config, "ENABLED_LANGUAGES", ("hi", "en", "mr"))
     a = Agent("R034", oms, chat=scripted("Thank you! Calling to take your regular order. Is now a good time?"))
     a.opening()
     a.respond("Avunu cheppandi")
@@ -726,7 +727,7 @@ def test_marathi_retailer_starts_in_marathi_and_uses_json_greetings(oms):
     b = Agent("R008", oms, chat=scripted("धन्यवाद जी!"), reason="missed_call")
     assert b.opening() == mr["missed_call_greeting"].format(shop="Patel General Store")
     a.respond("होय, बोलतोय")
-    assert "Reply in Marathi. Write it in Devanagari script" in a.chat.seen[-1]["messages"][-1]["content"]
+    assert "[retailer is speaking Marathi: reply in Marathi] Write it in Devanagari script" in a.chat.seen[-1]["messages"][-1]["content"]
 
 
 def test_marathi_code_written_lines_from_json(oms):
@@ -742,7 +743,9 @@ def test_marathi_code_written_lines_from_json(oms):
     tools.call_tool(a.session, "read_back_order", {})
     tools.call_tool(a.session, "confirm_order", {})
     conf = tools.spoken_confirmation(a.session, "Marathi")
-    assert conf.startswith("तुमची ऑर्डर कन्फर्म झाली:") and conf.endswith("एकूण 1,760 रुपये. धन्यवाद जी!")
+    assert conf == mr["confirmed"].format(items="Parachute Coconut Oil 500 ml, 10 पॅक", total="1,760")
+    assert ".." not in conf
+    # the Marathi file's "confirmed" line repeats the items ({items}); the other files keep it short
     assert REPEAT_LINE["Marathi"] == mr["say_again"]
     assert FALLBACK_LINE["Marathi"] == mr["all_providers_failed"]
     assert CLARIFY_NINE["Marathi"] == mr["no_or_nine"]
@@ -804,3 +807,197 @@ def test_switch_to_marathi_and_existing_switches(phrase):
     assert reply_language(phrase, "Hindi", "Hindi") == "Marathi"
     assert reply_language("Actually, let's talk in English please.", "Marathi", "Marathi") == "English"
     assert reply_language("Hindi mein baat kijiye.", "Marathi", "Marathi") == "Hindi"
+
+
+# --- Telugu (te) support from data/telugu_lines.json -------------------------------------------------------
+
+def test_telugu_retailer_starts_in_telugu_and_uses_json_greetings(oms):
+    from app.language import telugu_lines
+    te = telugu_lines()
+    a = Agent("R034", oms, chat=scripted("ధన్యవాదాలు అండి!", "పోయిన సారి మీరు Parachute 11 ప్యాక్‌లు తీసుకున్నారు. పంపమంటారా?"))
+    assert a.session.language == "Telugu" and a.preferred_language == "Telugu"
+    assert a.opening() == te["greeting"].format(shop="Mahalaxmi Mart")
+    b = Agent("R034", oms, chat=scripted("ధన్యవాదాలు అండి!"), reason="missed_call")
+    assert b.opening() == te["missed_call_greeting"].format(shop="Mahalaxmi Mart")
+    a.respond("అవును, చెప్పండి")
+    assert "[retailer is speaking Telugu: reply in Telugu] Write it in Telugu script" in a.chat.seen[-1]["messages"][-1]["content"]
+
+
+def test_telugu_code_written_lines_from_json(oms):
+    from app import tools
+    from app.agent import CLARIFY_NINE, FALLBACK_LINE, REPEAT_LINE, _language_handoff_line
+    from app.language import telugu_lines
+    te = telugu_lines()
+    a = Agent("R034", oms, chat=scripted())
+    tools.call_tool(a.session, "verify_identity", {"confirmed": True})
+    tools.call_tool(a.session, "add_item", {"sku_id": "P001", "quantity": 10})
+    rb = tools.spoken_read_back(a.session, "Telugu")
+    assert rb.startswith(te["readback_intro"]) and "మొత్తం 1,760 రూపాయలు. ఈ ఆర్డర్ కन्ఫర్మ్ చేయమంటారా?" not in rb
+    assert "మొత్తం 1,760 రూపాయలు. ఈ ఆర్డర్ కన్ఫర్మ్ చేయమంటారా?" in rb
+    tools.call_tool(a.session, "read_back_order", {})
+    tools.call_tool(a.session, "confirm_order", {})
+    conf = tools.spoken_confirmation(a.session, "Telugu")
+    assert conf == "మీ ఆర్డర్ కన్ఫర్మ్ అయింది. మొత్తం 1,760 రూపాయలు. ధన్యవాదాలు అండి!"
+    assert REPEAT_LINE["Telugu"] == te["say_again"]
+    assert FALLBACK_LINE["Telugu"] == te["all_providers_failed"]
+    assert CLARIFY_NINE["Telugu"] == te["no_or_nine"]
+    assert _language_handoff_line("Tamil", "Telugu") == te["unsupported_language_handoff"].format(language="Tamil")
+
+
+@pytest.mark.parametrize("word", ["అవును", "సరే", "అలాగే", "ఓకే", "హా", "పంపండి",
+                                  "avunu", "sare", "alage", "okay", "haa", "pampandi"])
+def test_telugu_yes_words_verify_and_accept(oms, word):
+    from app import tools
+    a = Agent("R034", oms, chat=scripted("సరే అండి"))
+    a.opening()
+    a.respond(word)
+    assert a.session.identity_verified
+    assert tools._YES.search(word) and not tools._NO.search(word) and not tools._DONT_KNOW.search(word)
+
+
+@pytest.mark.parametrize("word", ["చెప్పండి", "చెప్పండి అండి", "cheppandi", "aa cheppandi"])
+def test_telugu_go_ahead_words_only_at_shop_check_and_permission(oms, word):
+    from app import tools
+    a = Agent("R034", oms, chat=scripted("ధన్యవాదాలు అండి!", "పోయిన సారి మీరు Parachute 11 ప్యాక్‌లు తీసుకున్నారు. పంపమంటారా?"))
+    a.opening()
+    a.respond(word)
+    assert a.session.identity_verified
+    a.respond(word)
+    assert "listening, not ordering" in a.chat.seen[-1]["messages"][-1]["content"]
+    # Must NOT count as yes to a product suggestion or order read-back
+    a.session.last_agent_text = "పోయిన సారి మీరు Parachute Coconut Oil 500 ml 11 ప్యాక్‌లు తీసుకున్నారు. ఈసారి 11 ప్యాక్‌లు పంపమంటారా?"
+    a.session.last_retailer_text = word
+    assert not tools._requested(a.session, "P001")
+    tools.call_tool(a.session, "add_item", {"sku_id": "P001", "quantity": 10})
+    a.session.last_agent_text = tools.spoken_read_back(a.session, "Telugu")
+    a.session.last_retailer_text = word
+    assert not tools._spoken_read_back_ok(a.session)
+
+
+@pytest.mark.parametrize("word", ["లేదు", "వద్దు", "వద్దండి", "అక్కర్లేదు", "ledu", "vaddu", "vaddandi", "akkarledu"])
+def test_telugu_no_words_block_and_decline(oms, word):
+    from app import tools
+    a = Agent("R034", oms, chat=scripted("సరే అండి"))
+    tools.call_tool(a.session, "verify_identity", {"confirmed": True})
+    a._last_spoken = "పోయిన సారి మీరు Parachute Coconut Oil 500 ml 11 ప్యాక్‌లు తీసుకున్నారు. ఈసారి 11 ప్యాక్‌లు పంపమంటారా?"
+    a.session.last_agent_text = a._last_spoken
+    a.session.last_retailer_text = word
+    assert tools._NO.search(word) and not tools._requested(a.session, "P001")
+    a.respond(word)
+    assert "P001" in a.session.declined
+
+
+@pytest.mark.parametrize("word", ["తెలియదు", "teliyadu"])
+def test_telugu_dont_know_blocks_yes(oms, word):
+    from app import tools
+    a = Agent("R034", oms, chat=scripted("సరే"))
+    a.opening()
+    a.respond(word)
+    assert not a.session.identity_verified
+    a.session.identity_verified = True
+    a.session.last_agent_text = "పోయిన సారి మీరు Parachute Coconut Oil 500 ml 11 ప్యాక్‌లు తీసుకున్నారు. పంపమంటారా?"
+    a.session.last_retailer_text = word
+    assert not tools._requested(a.session, "P001")
+
+
+def test_telugu_number_words_guard_and_yes_plus_number(oms):
+    from app import tools
+    a = Agent("R034", oms, chat=scripted("సరే అండి"))
+    tools.call_tool(a.session, "verify_identity", {"confirmed": True})
+    a.session.last_retailer_text = "Parachute Coconut Oil 500 ml ఇరవై ఐదు ప్యాక్‌లు పంపండి"
+    assert tools._single_number(a.session.last_retailer_text) == "25"
+    assert tools.call_tool(a.session, "add_item", {"sku_id": "P001", "quantity": 10})["error"] == "quantity_mismatch"
+    assert tools.call_tool(a.session, "add_item", {"sku_id": "P001", "quantity": 25})["ok"]
+    # Clear yes + digits works in Telugu even if another clause contains "లేదు"
+    a.session.last_agent_text = "పోయిన సారి మీరు Saffola Peanut Butter 340 g 7 ప్యాక్‌లు తీసుకున్నారు. పంపమంటారా?"
+    a.session.last_retailer_text = "అవును, 11 ప్యాక్‌లు పంపండి. డిస్కౌంట్ లేదు అన్నా పర్వాలేదు."
+    assert tools._requested(a.session, "P020")
+
+
+@pytest.mark.parametrize("phrase", ["తెలుగులో మాట్లాడండి", "తెలుగులో చెప్పండి", "telugulo matladandi",
+                                    "telugu lo matladandi", "telugulo cheppandi", "speak in telugu"])
+def test_switch_to_telugu_and_other_languages(phrase):
+    from app.language import mismatch, reply_language, requested_unsupported
+    assert requested_unsupported(phrase) is None
+    assert reply_language(phrase, "Hindi", "Hindi") == "Telugu"
+    assert reply_language("Actually, let's talk in English please.", "Telugu", "Telugu") == "English"
+    assert reply_language("Hindi mein baat kijiye.", "Telugu", "Telugu") == "Hindi"
+    assert reply_language("मराठीत बोला", "Telugu", "Telugu") == "Marathi"
+    assert mismatch("Please confirm Parachute 500 ml 10 packs.", "Telugu")
+    assert not mismatch("మీ ఆర్డర్: Parachute 500 ml, 10 ప్యాక్‌లు.", "Telugu")
+
+
+# --- 10 Dec (3): switch phrases in any script; Hindi->English, Marathi->Hindi, English yes in Hindi -----------------------------
+
+@pytest.mark.parametrize("phrase,current,expected", [
+    ("कॅन यू टॉक इन इंग्लिश", "Hindi", "English"),            # English request transliterated to Devanagari
+    ("can you talk in english", "Hindi", "English"),
+    ("Can you talk in English?", "Marathi", "English"),
+    ("हिंदी में बात करो", "English", "Hindi"),
+    ("hindilo matladandi", "Telugu", "Hindi"),
+    ("मराठीत बोला", "Hindi", "Marathi"),
+    ("मराठी में बात करो", "Hindi", "Marathi"),
+    ("telugulo matladandi", "Hindi", "Telugu"),
+    ("तेलुगु में बात करो", "Hindi", "Telugu"),                  # Telugu request heard by hi-IN STT
+    ("ఇంగ్లీష్‌లో మాట్లాడండి", "Telugu", "English"),
+    ("Hindi mein nahi, English mein bolo", "Hindi", "English"),
+    ("mujhe English nahi aati", "Hindi", "Hindi"),               # not a request
+    ("इंग्लिश नहीं आती, हिंदी में बोलो", "Hindi", "Hindi"),
+])
+def test_switch_phrases_in_any_script(phrase, current, expected):
+    from app.language import reply_language
+    assert reply_language(phrase, current, current) == expected
+
+
+def test_hindi_to_english_switch_then_send_twelve_packs_is_12(oms):
+    from app.tools import call_tool
+    chat = scripted(
+        "Sure. Last time you took 12 packs of Parachute Coconut Oil 500 ml. Shall I send 12 again?",
+        [call("add_item", sku_id="P001", quantity=15)],          # wrong number: code must refuse it
+        [call("add_item", sku_id="P001", quantity=12)], "Added 12 packs. Anything else?",
+    )
+    a = Agent("R003", oms, chat=chat)
+    call_tool(a.session, "verify_identity", {"confirmed": True})
+    a.respond("can you talk in english", stt_language="en-IN", confidence=0.98)
+    assert a.session.language == "English"
+    reply = a.respond("send twelve packs", stt_language="en-IN", confidence=0.97)
+    assert a.session.language == "English" and "Added 12" in reply
+    assert a.session.order.lines["P001"] == 12
+    assert any(e["kind"] == "order_rejected" and e.get("error") == "quantity_mismatch" for e in a.session.events)
+
+
+def test_marathi_to_hindi_switch_sticks(oms):
+    a = Agent("R008", oms, chat=scripted("ठीक है जी, हिंदी में बात करते हैं।", "जी, बताइए।", "ठीक है जी।"))
+    a.respond("हिंदी में बात करो", stt_language="hi-IN", confidence=0.99)
+    assert a.session.language == "Hindi"
+    a.respond("हाँ जी, बारह पैक भेज दो", stt_language="hi-IN", confidence=0.99)   # stays Hindi
+    assert a.session.language == "Hindi"
+    a.respond("haan bhai theek hai bhej do")                     # nor a Hinglish one
+    assert a.session.language == "Hindi"
+    assert "reply in Hindi]" in a.chat.seen[-1]["messages"][-1]["content"]
+
+
+@pytest.mark.parametrize("yes", ["yes", "Yes.", "येस"])
+def test_english_yes_accepted_in_hindi_call(oms, yes):
+    from app.tools import call_tool
+    chat = scripted([call("add_item", sku_id="P001", quantity=12)], "12 पैक जोड़ दिए। और कुछ?")
+    a = Agent("R003", oms, chat=chat)
+    call_tool(a.session, "verify_identity", {"confirmed": True})
+    a._last_spoken = "पिछली बार आपने Parachute Coconut Oil 500 ml के 12 पैक लिए थे, इस बार भी 12 भेज दूँ?"
+    a.respond(yes)
+    assert a.session.language == "Hindi"                         # one-word "yes" never switches
+    assert a.session.order.lines["P001"] == 12    # and counts as a yes for the proposed item
+
+
+def test_english_yes_confirms_read_back_in_hindi_call(oms):
+    from app.tools import call_tool
+    chat = scripted([call("read_back_order")], [call("confirm_order")], [call("confirm_order")])
+    a = Agent("R003", oms, chat=chat)
+    s = a.session
+    call_tool(s, "verify_identity", {"confirmed": True})
+    s.last_retailer_text = "Parachute 500 ml 12 bhej do"
+    call_tool(s, "add_item", {"sku_id": "P001", "quantity": 12})
+    rb = a.respond("bas itna hi")
+    assert rb.startswith("आपका ऑर्डर:")
+    done = a.respond("Yes")
+    assert a.session.language == "Hindi" and a.session.outcome == "ORDER_PLACED", done

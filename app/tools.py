@@ -81,20 +81,42 @@ NOT_RETAILER = re.compile(
     r"गलत नंबर|ग़लत नंबर|मालिक नहीं|नहीं हैं|यह .*नहीं|पापा|भाई|बेटा", re.I)
 
 
-_MR = language.marathi_bundle()
-_MR_YES_EXTRA = "|".join(re.escape(w) for w in _MR["yes_words"] if w.lower() not in ("ho", "हो", "हां"))
-_MR_NO_EXTRA = "|".join(re.escape(w) for w in _MR["no_words"])
-_MR_NUM_MAP = {k.lower(): str(v) for k, v in _MR["number_words"].items()}
-_MR_NUM_PATTERN = "|".join(re.escape(k) for k in sorted(_MR_NUM_MAP, key=len, reverse=True))
+_WB_L = r"(?<![A-Za-z0-9_'\u0900-\u0D7F])"     # word boundaries that work in every Indic script
+_WB_R = r"(?![A-Za-z0-9_'\u0900-\u0D7F])"
+_BUNDLES = language.bundles()          # every language with a line file
+
+
+def _words(key: str, skip: tuple = ()) -> str:
+    ws = {w for b in _BUNDLES.values() for w in b.get(key, []) if w.lower() not in skip and language.safe_word(w)}
+    return "|".join(re.escape(w) for w in sorted(ws, key=len, reverse=True)) or "(?!x)x"
+
+
+_MR_YES_EXTRA = _words("yes_words", skip=("ho", "हो", "हां"))   # (all files; name kept)
+_TE_YES_EXTRA = "(?!x)x"
+_TE_GO_AHEAD = _words("go_ahead_words_for_shop_check_and_permission_only")
+_NO_EXTRA = _words("no_words")
+_DONT_KNOW_EXTRA = _words("dont_know_words")
+# English number words count too (a Hindi call switched to English: "send twelve packs" = 12). Not "one":
+# "yes, the same one" is not a quantity.
+_EN_NUMBERS = {w: i for i, w in enumerate("x x two three four five six seven eight nine ten eleven twelve thirteen "
+                                          "fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()) if i >= 2}
+_EN_NUMBERS.update({"thirty": 30, "forty": 40, "fifty": 50, "hundred": 100})
+_NUM_MAP = {k.lower(): str(v) for k, v in
+            {**{k: v for b in _BUNDLES.values() for k, v in b.get("number_words", {}).items() if language.safe_word(k)},
+             **_EN_NUMBERS}.items()}
+_NUM_PATTERN = "|".join(re.escape(k) for k in sorted(_NUM_MAP, key=len, reverse=True))
 
 _ID_YES = re.compile(r"\b(haan|han|haa|haanji|yes|yeah|yep|sahi|bilkul|correct|right|ji haan|ji ha|ha ji|pakka|"
                      r"pakki|theek|thik|haan bolo|bolo ji|boliye|bol raha|bol rahi|bol rahe|main hi|hum hi|speaking|"
                      r"avunu|avnu|sare|aamaam|aamam|aama|sari|howdu|houdu|cheppandi|sollunga|heli|bola)\b|"
-                     r"(?<![A-Za-z0-9_\u0900-\u097F])(" + _MR_YES_EXTRA + r"|हा|बोला)(?![A-Za-z0-9_\u0900-\u097F])|"
+                     + _WB_L + r"(" + _MR_YES_EXTRA + r"|" + _TE_YES_EXTRA + r"|" + _TE_GO_AHEAD + r"|हा|बोला|येस|यस)" + _WB_R + r"|"
                      r"हाँ|हां|हा जी|जी हाँ|सही|बिल्कुल|पक्का|ठीक|बोलिए|बोलो जी|बोल रहा|बोल रही|मैं ही|हम ही|"
                      r"अवुनु|अवुनू|अवनु|आमाम|आमा|हौदु|होदु|चेप्पंडि|चेप्पण्डि|सरे|"
                      r"^\W*(ho|हो|हो जी|ho ji)\W*$|"
                      r"^\s*(जी|ji)\W*$", re.I)
+
+_GO_AHEAD = re.compile(_WB_L + r"(" + _TE_GO_AHEAD + r")" + _WB_R, re.I)
+_DONT_KNOW = re.compile(_WB_L + r"(" + _DONT_KNOW_EXTRA + r")" + _WB_R, re.I)
 
 
 def _shop_confirmed(s: CallSession) -> bool:
@@ -107,7 +129,7 @@ def _shop_confirmed(s: CallSession) -> bool:
         return True
     asked = name.split()[0] in (s.last_agent_text or "").lower()
     question = re.search(r"\b(kaun|who|kya|what|kahan|where|kis)\b|कौन|क्या|कहाँ", said, re.I)
-    return bool(asked and _ID_YES.search(said) and not _NO.search(said) and not question)
+    return bool(asked and _ID_YES.search(said) and not _NO.search(said) and not _DONT_KNOW.search(said) and not question)
 
 
 def verify_identity(s: CallSession, confirmed: bool) -> dict:
@@ -240,20 +262,28 @@ def _order_op(s: CallSession, fn, *args) -> dict:
 _YES = re.compile(r"\b(haan|han|haa|ha|ji|yes|yeah|ok|okay|theek|thik|chalega|bhej|bhejo|bhejiye|de|do|dedo|"
                   r"daal|daalo|dal|add|kar|karo|lagao|laga|sure|done|dono|sab|wahi|same|please|zaroor|"
                   r"avunu|avnu|sare|aamaam|aamam|sari|howdu|houdu)\b|"
-                  r"(?<![A-Za-z0-9_'\u0900-\u097F])(" + _MR_YES_EXTRA + r")(?![A-Za-z0-9_'\u0900-\u097F])|"
+                  + _WB_L + r"(" + _MR_YES_EXTRA + r"|" + _TE_YES_EXTRA + r"|येस|यस|ओके|ओक)" + _WB_R + r"|"
                   r"^\W*(ho|हो)\W*$|अवुनु|आमाम|हौदु|होदु|हाँ|हां|जी|ठीक|भेज|डाल|दो|दे दो", re.I)
 _SAID_QTY = re.compile(r"\d+|\b(ek|do|teen|char|chaar|paanch|panch|chhe|saat|aath|nau|das|gyarah|barah|bees|"
                   r"pachees|tees|pachas|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty|"
                   r"dozen|darjan)\b|"
-                  r"(?<![A-Za-z0-9_'\u0900-\u097F])(" + _MR_NUM_PATTERN + r")(?![A-Za-z0-9_'\u0900-\u097F])|"
+                  + _WB_L + r"(" + _NUM_PATTERN + r")" + _WB_R + r"|"
                   r"एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|नौ|दस|बारह|बीस", re.I)
 _NO = re.compile(r"\b(nahi|nahin|nai|na|no|mat|not|don't|dont|ledu|vaddu|nako|illai|vendam|beda)\b|"
-                 r"(?<![A-Za-z0-9_'\u0900-\u097F])(" + _MR_NO_EXTRA + r")(?![A-Za-z0-9_'\u0900-\u097F])|नहीं|मत", re.I)
+                 + _WB_L + r"(" + _NO_EXTRA + r")" + _WB_R + r"|नहीं|मत", re.I)
+
+
+def _has_digits(text: str) -> bool:
+    return bool(re.search(r"\d+", _PACK_NUM.sub(" ", text)))
+
+
+def _mentions_other_product(said: str, sku_id: str, store: Store) -> bool:
+    return any(k != sku_id and catalog.mentions(said, k, store) for k in store.products)
 
 
 def _requested(s: CallSession, sku_id: str) -> bool:
     """Code check that the retailer asked for this product: they named it, or the agent had just
-    proposed it and the retailer said yes. Unclear audio never counts."""
+    proposed it and the retailer said yes (or gave a clear yes + digits for it). Unclear audio never counts."""
     said = s.last_retailer_text
     if said is None:
         return True                      # no conversation context (direct tool use, tests)
@@ -264,15 +294,20 @@ def _requested(s: CallSession, sku_id: str) -> bool:
     if sku_id in s.declined:
         return False                     # they already said no to it; only their own words reopen it
     proposed = s.last_agent_text and catalog.mentions(s.last_agent_text, sku_id, s.store)
+    if not proposed:
+        return False
+    # Clear "yes + digits" for the item just offered (even if another clause says "no discount" / "डिस्काउंट नाही").
+    if _YES.search(said) and _has_digits(said) and not _mentions_other_product(said, sku_id, s.store):
+        return True
     # A yes, or an answer with a quantity ("2 cans", "das"), to the product the agent just named.
-    return bool(proposed and (_YES.search(said) or _SAID_QTY.search(said)) and not _NO.search(said))
+    return bool((_YES.search(said) or _SAID_QTY.search(said)) and not _NO.search(said) and not _DONT_KNOW.search(said))
 
 
 def _spoken_read_back_ok(s: CallSession) -> bool:
     """Did the agent's last spoken turn contain every line (product + quantity) and the total,
     and did the retailer then say yes? Numbers must appear as digits; otherwise we read back again."""
     said, heard = s.last_agent_text or "", s.last_retailer_text or ""
-    if not said or not _YES.search(heard) or _NO.search(heard):
+    if not said or not _YES.search(heard) or _NO.search(heard) or _DONT_KNOW.search(heard):
         return False
     digits = re.sub(r"(?<=\d),(?=\d)", "", said)
     nums = set(re.findall(r"\d+", digits))
@@ -284,18 +319,19 @@ def _spoken_read_back_ok(s: CallSession) -> bool:
 
 
 _PACK_NUM = re.compile(r"(\d+(?:\.\d+)?)\s*(ml|l|ltr|litre|liter|litres|liters|kg|kilo|g|gm|gram|grams|"
-                       r"लीटर|लिटर|किलो|ग्राम|ग्रॅम|मिलीलीटर|एमएल)\b", re.I)
-_NUM_WORD_RE = re.compile(r"(?<![A-Za-z0-9_'\u0900-\u097F])(" + _MR_NUM_PATTERN + r")(?![A-Za-z0-9_'\u0900-\u097F])", re.I)
+                       r"लीटर|लिटर|किलो|ग्राम|ग्रॅम|मिलीलीटर|एमएल|"
+                       r"లీటర్|లీటర్ల|కిలో|గ్రామ్|గ్రాముల|మిల్లీలీటర్|ఎంఎల్)\b", re.I)
+_NUM_WORD_RE = re.compile(_WB_L + r"(" + _NUM_PATTERN + r")" + _WB_R, re.I)
 
 
 def _single_number(said: str | None) -> str | None:
-    """The one quantity the retailer just said (digits or Marathi number_words, not a pack size), if exactly one."""
+    """The one quantity the retailer just said (digits or Marathi/Telugu number_words, not a pack size), if exactly one."""
     if not said:
         return None
     cleaned = _PACK_NUM.sub(" ", said)
     nums = set(re.findall(r"\d+", cleaned))
     for m in _NUM_WORD_RE.finditer(cleaned):
-        nums.add(_MR_NUM_MAP[m.group(1).lower()])
+        nums.add(_NUM_MAP[m.group(1).lower()])
     return nums.pop() if len(nums) == 1 else None
 
 
@@ -366,11 +402,11 @@ def spoken_read_back(s: CallSession, language_name: str) -> str:
     """The read-back as it is spoken: one short sentence per item (product, pack, quantity), then the
     total. Unit prices and line values stay on screen and in the order record."""
     summ = s.order.summary()
-    if language_name == "Marathi":
-        mr = language.marathi_lines()
-        items = " ".join(mr["readback_item"].format(product=f"{ln['product']} {ln['pack_size']}", qty=ln["quantity_units"])
+    lines = language.lines(language_name) if language_name not in ("Hindi", "English") else None
+    if lines:
+        items = " ".join(lines["readback_item"].format(product=f"{ln['product']} {ln['pack_size']}", qty=ln["quantity_units"])
                          for ln in summ["lines"])
-        return f"{mr['readback_intro']} {items} {mr['readback_total_and_ask'].format(total=_inr(summ['total_value_inr']))}"
+        return f"{lines['readback_intro']} {items} {lines['readback_total_and_ask'].format(total=_inr(summ['total_value_inr']))}"
     if language_name == "Hindi":
         items = " ".join(f"{ln['product']} {ln['pack_size']}, {ln['quantity_units']} पैक।" for ln in summ["lines"])
         return f"आपका ऑर्डर: {items} कुल {_inr(summ['total_value_inr'])} रुपये। यह ऑर्डर कन्फ़र्म कर दूँ?"
@@ -379,19 +415,17 @@ def spoken_read_back(s: CallSession, language_name: str) -> str:
 
 
 def spoken_confirmation(s: CallSession, language_name: str) -> str:
-    """Said once the order is saved: explicit, from the real order."""
-    summ = s.order.summary()
-    if language_name == "Marathi":
-        mr = language.marathi_lines()
-        item_tpl = mr["readback_item"].rstrip(".")
-        items = "; ".join(item_tpl.format(product=f"{ln['product']} {ln['pack_size']}", qty=ln["quantity_units"])
-                          for ln in summ["lines"])
-        return mr["confirmed"].format(items=items, total=_inr(summ["total_value_inr"]))
+    """Said once the order is saved: short, since read-back just listed every item."""
+    total = _inr(s.order.summary()["total_value_inr"])
+    lines = language.lines(language_name) if language_name not in ("Hindi", "English") else None
+    if lines:
+        summ = s.order.summary()
+        items = " ".join(lines["readback_item"].format(product=f"{ln['product']} {ln['pack_size']}", qty=ln["quantity_units"])
+                         for ln in summ["lines"])
+        return lines["confirmed"].format(total=total, items=items.rstrip(".।"))
     if language_name == "Hindi":
-        items = "; ".join(f"{ln['product']} {ln['pack_size']}, {ln['quantity_units']} पैक" for ln in summ["lines"])
-        return f"आपका ऑर्डर कन्फ़र्म हो गया है। {items}। कुल {_inr(summ['total_value_inr'])} रुपये। धन्यवाद जी!"
-    items = "; ".join(f"{ln['product']} {ln['pack_size']}, {ln['quantity_units']} packs" for ln in summ["lines"])
-    return f"Your order is confirmed. {items}. Total {_inr(summ['total_value_inr'])} rupees. Thank you!"
+        return f"आपका ऑर्डर कन्फ़र्म हो गया है। कुल {total} रुपये। धन्यवाद जी!"
+    return f"Your order is confirmed. Total {total} rupees. Thank you!"
 
 
 def whatsapp_confirmation(record: dict, language: str) -> str:
@@ -477,9 +511,19 @@ def offer_cross_sell(s: CallSession) -> dict:
     if not pick:
         return {"ok": True, "suggestion": None, "message": "No relevant cross-sell. Move to read-back."}
     s.cross_sell = {"sku_id": pick["sku_id"], "accepted": None}
+    file_lines = language.lines(s.language) if s.language not in ("Hindi", "English", "Marathi") else None
+    if file_lines and "cross_sell" in file_lines:
+        te = file_lines
+        tpl = te.get("cross_sell_trial", te["cross_sell"]) if pick.get("is_trial_pack") else te["cross_sell"]
+        phrasing = f'Ask: "{tpl.format(product=pick["name"], qty=pick["suggested_qty"])}"'
+    elif not pick.get("is_trial_pack"):
+        phrasing = (f'Ask in the call language: "Would you like to try {pick["suggested_qty"]} packs of {pick["name"]}?" '
+                    f'Do not call it a "trial pack" or "trial size" ("ट्रायल साइज़" / "ट्रायल पैक").')
+    else:
+        phrasing = "Suggest this trial pack once, briefly and neutrally."
     return {"ok": True, "suggestion": pick,
-            "message": "Suggest this once, briefly and neutrally. Do not claim what other shops buy or like (no "
-                       "data supports that). If declined, accept gracefully."}
+            "message": f"{phrasing} Do not claim what other shops buy or like (no data supports that). "
+                       f"If declined, accept gracefully."}
 
 
 def record_cross_sell_response(s: CallSession, accepted: bool) -> dict:

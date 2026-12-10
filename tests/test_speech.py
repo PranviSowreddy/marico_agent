@@ -46,13 +46,10 @@ def test_sentence_split():
     assert len(split_sentences("Your order is Parachute 500 ml, 10 pieces, total 1,760 rupees. Shall I confirm this order now?")) == 2
 
 
-def test_sarvam_fixed_to_call_language_codemix():
-    from app.providers.stt import _sarvam_params, _script_language
-    assert _sarvam_params("Hindi") == {"model": "saarika:v2.5", "language_code": "hi-IN", "mode": "codemix"}
-    assert _sarvam_params("Marathi") == {"model": "saarika:v2.5", "language_code": "mr-IN"}
-    assert _sarvam_params("English")["language_code"] == "en-IN"
-    assert _script_language("हाँ कर दो") == "Hindi" and _script_language("Can you talk in English?") == "English"
-    assert _script_language("हो पाठवा", "Marathi") == "Marathi"
+def test_sarvam_auto_detects_whatever_the_call_language():
+    from app.providers.stt import _sarvam_params
+    for lang in ("Hindi", "Marathi", "Telugu", "English", "Tamil"):
+        assert _sarvam_params(lang) == {"model": "saaras:v4", "language_code": "unknown"}   # no keyterm list
 
 
 def test_marathi_tts_uses_mr_in(monkeypatch):
@@ -67,10 +64,37 @@ def test_marathi_tts_uses_mr_in(monkeypatch):
     assert seen["code"] == "mr-IN" and sp.provider == "sarvam"
 
 
-def test_other_indic_scripts_become_devanagari():
-    from app.providers.stt import to_devanagari
-    assert to_devanagari("Yes બોલો") == "Yes बोलो"                  # Gujarati (voice test 2)
-    assert to_devanagari("ಹಾಂ ಕರ್ದೋ") == "हां कर्दो"                 # Kannada (voice test 1)
+def test_telugu_tts_and_stt_preserve_telugu(monkeypatch):
+    seen = {}
+    def fake_sarvam_tts(text, lang):
+        from app.providers.speech_lang import CODES
+        seen["tts_code"] = CODES.get(lang)
+        return b"wav", "audio/wav"
+    monkeypatch.setattr(tts, "_PROVIDERS", {"sarvam": fake_sarvam_tts, "edge": None})
+    tts._CACHE.clear()
+    sp = tts.speak("నమస్కారం అండి!", "Telugu")
+    assert seen["tts_code"] == "te-IN" and sp.provider == "sarvam"
+    monkeypatch.setenv("SARVAM_API_KEY", "test")
+    class Resp:
+        def raise_for_status(self): pass
+        def json(self): return {"transcript": "పారాచూట్ 10 ప్యాక్‌లు పంపండి", "language_code": "te-IN",
+                                "language_probability": 0.95}
+    monkeypatch.setattr(stt.httpx, "post", lambda *a, **kw: seen.update(stt_data=kw["data"]) or Resp())
+    tr = stt.transcribe(b"x", call_language="Hindi")                 # a Hindi call: Telugu is still detected
+    assert seen["stt_data"]["language_code"] == "unknown"
+    assert tr.text == "పారాచూట్ 10 ప్యాక్‌లు పంపండి" and tr.language == "Telugu" and tr.confidence == 0.95
+
+
+def test_stt_keeps_each_script_and_tag(monkeypatch):
+    """Text comes back in the spoken language's own script (no remapping to Devanagari)."""
+    monkeypatch.setenv("SARVAM_API_KEY", "test")
+    class Resp:
+        def raise_for_status(self): pass
+        def json(self): return {"transcript": "ஆமாங்க, 12 பேக் அனுப்புங்க.", "language_code": "ta-IN",
+                                "language_probability": 1.0}
+    monkeypatch.setattr(stt.httpx, "post", lambda *a, **kw: Resp())
+    tr = stt.transcribe(b"x")
+    assert tr.text == "ஆமாங்க, 12 பேக் அனுப்புங்க." and tr.language == "Tamil"
 
 
 def test_long_sentence_is_split_for_tts():

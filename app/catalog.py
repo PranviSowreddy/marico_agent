@@ -33,7 +33,59 @@ DEVANAGARI_MAP = {
     # number and size words as Sarvam STT writes them
     "एक": "ek", "पाँच": "paanch", "पांच": "paanch", "पाच": "paach", "किलो": "kilo", "ग्राम": "g", "ग्रॅम": "g",
     "मिलीलीटर": "ml", "एमएल": "ml", "लिटर": "litre", "हाफ": "half",
+    # Telugu brand/unit words (must precede combining-mark strip in normalise)
+    "పారాచూట్": "parachute", "సఫోలా": "saffola", "నిహార్": "nihar", "లివాన్": "livon", "సెట్ వెట్": "set wet",
+    "గోల్డ్": "gold", "యాక్టివ్": "active", "ఓట్స్": "oats", "మసాలా": "masala", "హనీ": "honey", "తేనె": "honey",
+    "పీనట్": "peanut", "బటర్": "butter", "సీరమ్": "serum", "జెల్": "gel", "డియో": "deo", "క్రీమ్": "cream",
+    "జాస్మిన్": "jasmine", "మల్లె": "jasmine", "అలోవెరా": "aloe", "కొబ్బరి": "coconut", "నూనె": "oil",
+    "చిన్న": "chhoti", "పెద్ద": "badi", "బాటిల్": "bottle", "లీటర్ల": "litre", "లీటర్": "litre", "అర": "aadha",
+    "కిలో": "kilo", "గ్రాముల": "g", "గ్రామ్": "g", "మిల్లీలీటర్": "ml", "ఎంఎల్": "ml",
 }
+
+
+def _file_catalog_words() -> dict[str, str]:
+    """Brand / unit words in each language's own script, from the optional "catalog_words" map of
+    data/<language>_lines.json (e.g. {"பாராசூட்": "parachute"}): STT writes brands in the spoken script."""
+    from app import language
+    return {k: v for b in language.bundles().values() for k, v in b.get("catalog_words", {}).items()}
+
+
+# Brand / product / unit words as Sarvam saaras:v4 writes them inside Kannada, Malayalam, Gujarati, Bengali and
+# Assamese sentences (spellings from live STT output, 10 Dec; variants added).
+NATIVE_CATALOG_WORDS = {
+    # Kannada
+    "ಪಾರಾಶೂಟ್": "parachute", "ಪ್ಯಾರಾಶೂಟ್": "parachute", "ಪ್ಯಾರಾಚೂಟ್": "parachute", "ಸಫೋಲಾ": "saffola",
+    "ಸಫೊಲಾ": "saffola", "ಲಿವಾನ್": "livon", "ಲಿವೋನ್": "livon", "ಸೆಟ್ ವೆಟ್": "set wet", "ನಿಹಾರ್": "nihar",
+    "ಕೋಕೊನಟ್": "coconut", "ಕೊಕೊನಟ್": "coconut", "ತೆಂಗಿನ": "coconut", "ಆಯಿಲ್": "oil", "ಎಣ್ಣೆ": "oil",
+    "ಗೋಲ್ಡ್": "gold", "ಓಟ್ಸ್": "oats", "ಹನಿ": "honey", "ಜೇನು": "honey", "ಮಸಾಲಾ": "masala", "ಸೀರಮ್": "serum",
+    "ಜೆಲ್": "gel", "ಕ್ರೀಮ್": "cream", "ಆಕ್ಟಿವ್": "active", "ಮಿಲಿಲೀಟರ್": "ml", "ಎಂಎಲ್": "ml", "ಲೀಟರ್": "litre",
+    "ಕಿಲೋ": "kilo", "ಕೆಜಿ": "kilo", "ಗ್ರಾಂ": "g", "ಬಾಟಲ್": "bottle", "ಅಲೋವೆರಾ": "aloe", "ಜಾಸ್ಮಿನ್": "jasmine",
+    "ಪೀನಟ್": "peanut", "ಬಟರ್": "butter", "ಡಿಯೋ": "deo",
+    # Malayalam
+    "പാരാഷൂട്ട്": "parachute", "പാരച്യൂട്ട്": "parachute", "സഫോല": "saffola", "സഫോള": "saffola",
+    "ലിവോൺ": "livon", "സെറ്റ് വെറ്റ്": "set wet", "നിഹാർ": "nihar", "കോക്കനട്ട്": "coconut", "തേങ്ങ": "coconut",
+    "ഓയിൽ": "oil", "എണ്ണ": "oil", "ഗോൾഡ്": "gold", "ഓട്സ്": "oats", "ഹണി": "honey", "തേൻ": "honey",
+    "മസാല": "masala", "സീറം": "serum", "സിറം": "serum", "ജെൽ": "gel", "ക്രീം": "cream", "ആക്ടീവ്": "active",
+    "മില്ലിലിറ്റർ": "ml", "എംഎൽ": "ml", "ലിറ്റർ": "litre", "കിലോ": "kilo", "ഗ്രാം": "g", "ബോട്ടിൽ": "bottle",
+    "കുപ്പി": "bottle", "അലോവേര": "aloe", "ജാസ്മിൻ": "jasmine", "പീനട്ട്": "peanut", "ബട്ടർ": "butter", "ഡിയോ": "deo",
+    # Gujarati
+    "પેરાશૂટ": "parachute", "પેરાશુટ": "parachute", "સફોલા": "saffola", "લિવોન": "livon", "સેટ વેટ": "set wet",
+    "નિહાર": "nihar", "કોકોનટ": "coconut", "નાળિયેર": "coconut", "ઓઇલ": "oil", "તેલ": "oil", "ગોલ્ડ": "gold",
+    "ઓટ્સ": "oats", "હની": "honey", "મસાલા": "masala", "સીરમ": "serum", "જેલ": "gel", "ક્રીમ": "cream",
+    "એક્ટિવ": "active", "મિલીલીટર": "ml", "એમએલ": "ml", "લિટરના": "litre", "લિટર": "litre", "લીટર": "litre",
+    "કિલો": "kilo", "ગ્રામ": "g", "બોટલ": "bottle", "એલોવેરા": "aloe", "જાસ્મિન": "jasmine", "પીનટ": "peanut",
+    "બટર": "butter", "ડીઓ": "deo",
+    # Bengali and Assamese (same script; ৰ ৱ are Assamese)
+    "প্যারাশুট": "parachute", "পেৰাচুট": "parachute", "পেরাসুট": "parachute", "সফলা": "saffola", "সাফোলা": "saffola",
+    "সফোলা": "saffola", "লিভন": "livon", "লিভোন": "livon", "সেট ওয়েট": "set wet", "নিহার": "nihar",
+    "কোকোনাট": "coconut", "নারকেল": "coconut", "নাৰিকল": "coconut", "অয়েল": "oil", "তেল": "oil", "গোল্ড": "gold",
+    "ওটস": "oats", "হানি": "honey", "মধু": "honey", "মশলা": "masala", "মসলা": "masala", "সিরাম": "serum", "জেল": "gel",
+    "ক্রিম": "cream", "অ্যাক্টিভ": "active", "মিলিলিটার": "ml", "এমএল": "ml", "লিটার": "litre", "লিটাৰ": "litre",
+    "কেজি": "kilo", "কিলো": "kilo", "গ্রাম": "g", "গ্ৰাম": "g", "বোতল": "bottle", "অ্যালোভেরা": "aloe",
+    "জেসমিন": "jasmine", "পিনাট": "peanut", "বাটার": "butter",
+}
+DEVANAGARI_MAP.update(NATIVE_CATALOG_WORDS)
+DEVANAGARI_MAP.update(_file_catalog_words())
 
 BRANDS = {
     "parachute": "Parachute", "saffola": "Saffola", "livon": "Livon",

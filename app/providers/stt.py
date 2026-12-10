@@ -1,4 +1,4 @@
-"""Speech-to-text: transcribe(audio) -> Transcript. Sarvam first, Groq Whisper as fallback.
+"""Speech-to-text: transcribe(audio) -> Transcript. Sarvam saaras:v4 (auto-detect) first, Groq Whisper as fallback.
 
 confidence is 0..1 when the provider gives one (Whisper: mean segment log-prob); Sarvam gives
 only a language-ID probability, so a low value there is used as the unclear-audio signal.
@@ -47,39 +47,10 @@ def _key(name: str) -> str:
     return (os.getenv(name) or "").strip().strip('"').strip("'")
 
 
-_INDIC_BLOCKS = [(0x0980, 0x09FF), (0x0A00, 0x0A7F), (0x0A80, 0x0AFF), (0x0B00, 0x0B7F), (0x0B80, 0x0BFF),
-                 (0x0C00, 0x0C7F), (0x0C80, 0x0CFF), (0x0D00, 0x0D7F)]
-
-
-def to_devanagari(text: str) -> str:
-    """Indian scripts share one parallel Unicode layout, so a Gujarati/Kannada/Bengali... letter maps to
-    the Devanagari letter at the same offset: "Yes બોલો" -> "Yes बोलो", "ಹಾಂ ಕರ್ದೋ" -> "हां कर्दो"."""
-    out = []
-    for ch in text:
-        c = ord(ch)
-        for lo, hi in _INDIC_BLOCKS:
-            if lo <= c <= hi:
-                d = 0x0900 + (c - lo)
-                ch = chr(d) if 0x0900 <= d <= 0x097F else ch
-                break
-        out.append(ch)
-    return "".join(out)
-
-
-def _script_language(text: str, call_language: str = "Hindi") -> str | None:
-    """Language from the transcript's script (Devanagari -> Hindi/Marathi, Latin -> English). The STT tag is not
-    trusted: in auto mode it labelled Hindi as Kannada/Bengali."""
-    import re
-    dev = len(re.findall(r"[\u0900-\u097F]", text))
-    lat = len(re.findall(r"[A-Za-z]", text))
-    if not dev + lat:
-        return None
-    if dev >= lat:
-        return "Marathi" if call_language == "Marathi" and "Marathi" in config.allowed_languages() else "Hindi"
-    return "English"
-
-
 def _sarvam(audio: bytes, filename: str, mime: str, call_language: str = "Hindi") -> tuple[str, str | None, float | None]:
+    """Sarvam saaras:v4 with language_code="unknown": returns the text in the spoken language's own script,
+    Sarvam's language guess and its confidence. No keyterm list (it pushed short Hindi into English).
+    The reply language is decided from this in code (agent.resolve_language), never by the tag alone."""
     key = _key("SARVAM_API_KEY")
     if not key:
         raise STTFailed("no SARVAM_API_KEY")
@@ -88,17 +59,12 @@ def _sarvam(audio: bytes, filename: str, mime: str, call_language: str = "Hindi"
                    data=_sarvam_params(call_language))
     r.raise_for_status()
     d = r.json()
-    text = to_devanagari(d.get("transcript", ""))   # STT still slips into other scripts sometimes
-    return text, _script_language(text, call_language), d.get("language_probability")
+    return d.get("transcript", "").strip(), name_for(d.get("language_code")), d.get("language_probability")
 
 
-def _sarvam_params(call_language: str) -> dict:
-    """Fixed to the call's language; Hindi calls use code-mixed mode, which writes Hindi in Devanagari and
-    English in English (tested 9 Dec), so the output can only be Hindi or English."""
-    from app.providers.speech_lang import CODES
-    if call_language == "Hindi":
-        return {"model": config.SARVAM_STT_MODEL, "language_code": "hi-IN", "mode": "codemix"}
-    return {"model": config.SARVAM_STT_MODEL, "language_code": CODES.get(call_language, "en-IN")}
+def _sarvam_params(call_language: str = "Hindi") -> dict:
+    """Auto-detect: the same request whatever the call language (call_language is not used)."""
+    return {"model": config.SARVAM_STT_MODEL, "language_code": config.SARVAM_STT_LANGUAGE}
 
 
 def _whisper(audio: bytes, filename: str, mime: str, call_language: str = "Hindi") -> tuple[str, str | None, float | None]:
@@ -112,10 +78,9 @@ def _whisper(audio: bytes, filename: str, mime: str, call_language: str = "Hindi
     lps = [s["avg_logprob"] if isinstance(s, dict) else s.avg_logprob for s in segs]
     conf = math.exp(sum(lps) / len(lps)) if lps else None
     lang = name_for(getattr(r, "language", None))
-    if lang not in config.allowed_languages():   # Whisper guessed another language: treat as unclear
+    if lang not in config.allowed_languages():   # Whisper guessed a language we cannot speak: treat as unclear
         conf = 0.0
-    text = to_devanagari(r.text.strip())
-    return text, _script_language(text, call_language) or lang, conf
+    return r.text.strip(), lang, conf
 
 
 _PROVIDERS = {"sarvam": _sarvam, "groq_whisper": _whisper}
