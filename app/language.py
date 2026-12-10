@@ -72,6 +72,26 @@ _ASK_ENGLISH = re.compile(r"\b(in english|english (mein|me|main|please)|talk eng
 _ASK_HINDI = re.compile(r"\b(in hindi|hindi (mein|me|main|please)|talk hindi|speak hindi)\b|हिंदी में|हिन्दी में", re.I)
 
 
+_OTHER_LANGS = {"telugu": "Telugu", "tamil": "Tamil", "kannada": "Kannada", "bengali": "Bengali",
+                "bangla": "Bengali", "marathi": "Marathi", "gujarati": "Gujarati", "malayalam": "Malayalam",
+                "odia": "Odia", "oriya": "Odia", "punjabi": "Punjabi",
+                "तेलुगु": "Telugu", "तमिल": "Tamil", "कन्नड़": "Kannada", "कन्नड": "Kannada", "बंगाली": "Bengali",
+                "बांग्ला": "Bengali", "मराठी": "Marathi", "गुजराती": "Gujarati", "मलयालम": "Malayalam",
+                "ओड़िया": "Odia", "उड़िया": "Odia", "पंजाबी": "Punjabi"}
+_LANG_CUE = re.compile(r"\b(in|mein|me|main|speak|talk|baat|bolo|bol|boliye|bolna|aati|aata|know|please|language|"
+                       r"bhasha)\b|में|मे|बात|बोल|आती|आता|भाषा", re.I)
+
+
+def requested_unsupported(text: str) -> str | None:
+    """A language the prototype cannot speak, asked for explicitly ("Telugu lo matladandi", "Tamil mein
+    baat karo"). Returns its name, or None."""
+    t = (text or "").lower()
+    for word, lang in _OTHER_LANGS.items():
+        if word in t and (_LANG_CUE.search(t) or len(t.split()) <= 3):
+            return lang
+    return None
+
+
 def reply_language(text: str, current: str, call_language: str) -> str:
     """Language for the next reply. Switch only on an explicit request or a clear full sentence;
     short replies ("ok", "haan", "yes") and STT language tags never switch it."""

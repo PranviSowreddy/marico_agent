@@ -175,6 +175,18 @@ def call_queue(store: Store | None = None) -> list[dict]:
     return queue
 
 
+def callback_suggestion(window: str) -> dict:
+    """A callback time from the retailer's usual calling window ("15:00-17:00" -> tomorrow around 4 PM)."""
+    try:
+        a, b = (int(x.split(":")[0]) for x in window.split("-"))
+        h = (a + b) // 2
+    except (ValueError, AttributeError):
+        h = 16
+    en = f"tomorrow around {h % 12 or 12} {'AM' if h < 12 else 'PM'}"
+    part = "सुबह" if h < 12 else "दोपहर" if h < 16 else "शाम"
+    return {"English": en, "Hindi": f"कल {part} {h % 12 or 12} बजे के आसपास"}
+
+
 def context_card(retailer_id: str, verified: bool, store: Store | None = None) -> dict:
     """What the LLM sees. Before identity is verified it gets only public basics."""
     store = store or get_store()
@@ -191,6 +203,8 @@ def context_card(retailer_id: str, verified: bool, store: Store | None = None) -
         "purchase_cycle_days": int(r["Purchase_Frequency_Days"]),
         "typical_order_value_inr": int(r["Typical_Order_Value_INR"]),
         "preferred_brands": r["Preferred_Brands"],
+        # usual calling window -> the callback time Asha proposes when the retailer is busy
+        "callback_suggestion": callback_suggestion(r["Preferred_Calling_Window"]),
         # Field names are spelled out so the LLM cannot confuse last order, suggestion and stock.
         "recommended": [{"sku_id": s["sku_id"], "name": s["name"],
                          "last_order_units": s["last_qty"], "order_before_last_units": s["previous_qty"],

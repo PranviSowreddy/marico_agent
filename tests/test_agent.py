@@ -631,3 +631,47 @@ def test_complaint_logged_by_code_in_one_llm_round(oms):
     assert a.usage["llm_calls"] - calls_before == 1
     assert [t["kind"] for t in oms.tasks(a.session.call_id)].count("complaint") == 1
     assert "do not call log_complaint" in a.chat.seen[-1]["messages"][-1]["content"]
+
+
+# --- 10 Dec (2): callback time, unsupported-language callback, no role echo ---------------------------------
+
+@pytest.mark.parametrize("window,en,hi", [("15:00-17:00", "tomorrow around 4 PM", "कल शाम 4 बजे के आसपास"),
+                                         ("10:00-12:00", "tomorrow around 11 AM", "कल सुबह 11 बजे के आसपास"),
+                                         ("12:00-14:00", "tomorrow around 1 PM", "कल दोपहर 1 बजे के आसपास")])
+def test_callback_suggestion_from_calling_window(window, en, hi):
+    from app.recommend import callback_suggestion
+    assert callback_suggestion(window) == {"English": en, "Hindi": hi}
+
+
+def test_busy_turn_note_proposes_usual_time(oms):
+    a = _verified(oms, "जी, कल शाम 4 बजे के आसपास कॉल करूँ, आपका usual टाइम?")
+    a.respond("abhi busy hoon, baad mein call karo")
+    assert "कल शाम 4 बजे के आसपास" in a.chat.seen[-1]["messages"][-1]["content"]           # R003: 15:00-17:00
+    from app.recommend import context_card
+    assert context_card("R003", True)["callback_suggestion"]["English"] == "tomorrow around 4 PM"
+
+
+@pytest.mark.parametrize("text,lang", [("Telugu lo matladandi, Telugu mein baat karo", "Telugu"),
+                                       ("Can you speak Tamil?", "Tamil"), ("कन्नड़ में बात कीजिए", "Kannada"),
+                                       ("Parachute 10 bhejo", None), ("haan bolo", None)])
+def test_unsupported_language_request_detected(text, lang):
+    from app.language import requested_unsupported
+    assert requested_unsupported(text) == lang
+
+
+def test_unsupported_language_creates_human_callback_on_visit_list(oms):
+    from app.insights import visit_list
+    a = _verified(oms, "Sorry ji, I can speak only Hindi or English for now. A colleague will call you in Telugu.")
+    a.respond("Can you speak Telugu?")
+    tasks = [t for t in oms.tasks(a.session.call_id) if t["kind"] == "language_callback"]
+    assert len(tasks) == 1 and tasks[0]["language"] == "Telugu"
+    assert "honestly" in a.chat.seen[-1]["messages"][-1]["content"]
+    row = [v for v in visit_list(oms) if v["retailer_id"] == "R003"][0]
+    assert "Call back in Telugu (human)" in row["reasons"]
+
+
+def test_role_not_echoed_back(oms):
+    a = _verified(oms, "Thank you ji. I'm talking with the owner's daughter. Last time 15 packs of Saffola Oats. "
+                       "Shall I send 13?")
+    reply = a.respond("I am the owner's daughter")
+    assert "daughter" not in reply and reply.startswith("Thank you ji.") and reply.endswith("Shall I send 13?")

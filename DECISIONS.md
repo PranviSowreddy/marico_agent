@@ -92,3 +92,6 @@ Skipped: delivery dates (no data), festival greetings / loyalty points (invented
 | 47 | Speech never mentions the system, tools or errors (code removes such sentences), and never uses a name heard in the call (only "ji") | Same test; "owner's son" was transcribed "Honour Sun" and the agent said "Honour ji" |
 | 48 | Regional affirmatives accepted at the shop check and yes/no questions (avunu, sare, ho, haa, aamaam, sari, howdu, "cheppandi") | "Avunu cheppandi" stalled the shop check |
 | 49 | Complaints are logged by code before the LLM, so the turn needs one LLM round instead of two; confirmation starts with a short sentence so audio starts sooner | Exception turns took 4.5-4.9 s |
+| 50 | A busy retailer is offered a callback at their usual time (midpoint of Preferred_Calling_Window: "tomorrow around 4 PM, your usual time?"); any time they say wins | Live test 10 Dec: the agent asked for a time with no suggestion |
+| 51 | A request for a language the prototype cannot speak creates a "Call back in <language> (human)" task on the field visit list, and Asha says so honestly | Telugu request in the same test |
+| 52 | Who is speaking ("owner's daughter") is not repeated back; Asha thanks them and continues | Same test |

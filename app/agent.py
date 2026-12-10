@@ -52,6 +52,8 @@ HARD RULES (the tools enforce these; do not fight them)
 - Complaint about a past order, at ANY point -> log_complaint that same turn, apologise, say a sales representative will contact them, no promises of refunds. Then ask if they still want to order today.
 - They ask for a human / a real person / a sales representative -> escalate_to_human straight away, say a sales representative will call them back, and do not keep selling. end_call(ESCALATED) unless they still want to order.
 - "Don't call me again" -> set_do_not_call, apologise, end_call(DNC).
+- Busy / call later -> propose callback_suggestion from the context card, their usual time ("Shall I call tomorrow around 4 PM, your usual time?"). Any time they say wins.
+- If they tell you who they are (owner's son/daughter, staff), do not repeat it back: just thank them and continue.
 - Not interested -> once, gently offer to call another day ("कोई और दिन कॉल करूँ?"). A time -> schedule_callback, end_call(CALLBACK); no -> thank them, end_call(NO_ORDER).
 - Stocked up / competitor offers / market info -> log_market_insight; do not force an order.
 - If you could not understand what they said, say so and ask them to repeat. Never invent what they meant.
@@ -121,6 +123,14 @@ COMPLAINT = re.compile(r"kam (aa|mil|th|nikl|pahunch)|kam diya|kam bheja|short|d
 DISCOUNT = re.compile(r"\b(discount|dis ?count|chhoot|chhut|chut|concession|kam rate|rate kam|price kam|kam price|"
                       r"less price|lower price|reduce the price|scheme)\b|\d+\s*(%|percent|परसेंट|प्रतिशत)|"
                       r"छूट|डिस्काउंट|स्कीम|रेट कम|कम रेट", re.I)
+
+# Busy / call later: Asha proposes the retailer's usual calling time.
+BUSY = re.compile(r"\b(busy|later|call back|callback|not now|not free|baad mein|baad me|abhi nahi|abhi time nahi|"
+                  r"time nahi|fursat nahi|kal (call|phone)|free nahi)\b|बाद में|अभी नहीं|बिज़ी|बिजी|व्यस्त|"
+                  r"टाइम नहीं|फ्री नहीं|फुर्सत नहीं", re.I)
+
+# Who is speaking, repeated back ("I'm talking with the owner's daughter"): removed from speech.
+_ECHO_ROLE = re.compile(r"owner'?s (son|daughter|brother|wife|husband|father|mother)|मालिक (के|की) (बेटे|बेटी|बेटा|भाई|पत्नी)", re.I)
 
 # Sentences that leak internals ("the system isn't accepting it"): removed before speaking.
 INTERNAL = re.compile(r"\b(system|tool|error|technical|server|database|glitch|bug)s?\b|सिस्टम|टेक्निकल|एरर|तकनीकी", re.I)
@@ -249,6 +259,9 @@ class Agent:
 
         if DISCOUNT.search(retailer_text) and s.identity_verified:
             tools.log_market_insight(s, "discount_request", f"(auto-logged from retailer's words) {retailer_text}")
+        other_lang = language.requested_unsupported(retailer_text)
+        if other_lang and s.outcome is None:
+            tools.request_language_callback(s, other_lang)
         # Complaint: logged by code before the LLM, so the turn needs one LLM round, not two (latency, 10 Dec).
         if COMPLAINT.search(retailer_text) and not any(e["kind"] == "complaint" for e in s.events):
             tools.log_complaint(s, f"(logged from retailer's words) {retailer_text}")
@@ -357,6 +370,15 @@ class Agent:
             note += (" The retailer asked for a discount. Code has already recorded the request: do not call any tool "
                      "for it. Reply directly in one or two sentences: prices are fixed by the distributor so you cannot "
                      "give a discount, and you have noted their request. Then continue with the order.")
+        other_lang = language.requested_unsupported(retailer_text)
+        if other_lang:
+            note += (f" The retailer asked to talk in {other_lang}. Say honestly that you can speak only Hindi or "
+                     f"English for now, and that a colleague who speaks {other_lang} will call them back (code has "
+                     f"already arranged it; no tool needed). Then ask if they are fine continuing in Hindi or English.")
+        if BUSY.search(retailer_text) and s.identity_verified:
+            sug = recommend.callback_suggestion(s.store.retailer(s.retailer_id)["Preferred_Calling_Window"])
+            note += (f" If they want a call later and gave no time, propose their usual time: "
+                     f"\"{sug.get(s.language, sug['English'])}\". Any time they say wins.")
         declined = self._note_declined(retailer_text)
         if declined:
             note += f" The retailer just declined {declined}: do not offer it again, move on."
@@ -407,6 +429,12 @@ class Agent:
             kept = [p for p in parts if not INTERNAL.search(p)]
             s.log("internal_text_removed", removed=[p for p in parts if INTERNAL.search(p)])
             text = " ".join(kept)
+        if _ECHO_ROLE.search(text):
+            parts = re.split(r"(?<=[.!?।])\s+", text)
+            kept = [p for p in parts if not _ECHO_ROLE.search(p)]
+            if kept:
+                s.log("role_echo_removed", removed=[p for p in parts if _ECHO_ROLE.search(p)])
+                text = " ".join(kept)
         heard = " ".join(e["text"] for e in s.events if e["kind"] == "heard")
         shop = s.store.retailer(s.retailer_id)["Retailer_Name"].lower()
 

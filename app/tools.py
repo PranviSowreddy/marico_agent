@@ -474,6 +474,14 @@ def schedule_callback(s: CallSession, when: str, reason: str = "") -> dict:
     return {"ok": True, "task": task, "message": "Confirm the callback time to the retailer and close politely."}
 
 
+def request_language_callback(s: CallSession, lang: str) -> dict:
+    """The retailer asked for a language the agent cannot speak: a human calls back in it (once per call)."""
+    if not any(e["kind"] == "language_callback" for e in s.events):
+        s.oms.add_task(s.call_id, s.retailer_id, "language_callback", {"language": lang})
+        s.log("language_callback", language=lang)
+    return {"ok": True}
+
+
 def log_complaint(s: CallSession, description: str) -> dict:
     task = s.oms.add_task(s.call_id, s.retailer_id, "complaint",
                           {"description": description, "escalated_to": "sales_representative"})

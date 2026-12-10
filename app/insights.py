@@ -101,6 +101,8 @@ def visit_list(oms: OMS, store: Store | None = None) -> list[dict]:
             pend = t.get("pending_order")
             extra = f"; order waiting for confirmation ₹{pend['total_value_inr']:,}" if pend else ""
             reasons[rid].append(("high", f"Asked for a person: {str(t.get('reason', ''))[:100]}{extra}"))
+        elif t["kind"] == "language_callback":
+            reasons[rid].append(("medium", f"Call back in {t.get('language', 'their language')} (human)"))
         elif t["kind"] == "do_not_call":
             dnc.add(rid)
     for c in oms.calls():
