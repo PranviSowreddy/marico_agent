@@ -34,37 +34,6 @@ def index():
     return FileResponse(WEB / "index.html")
 
 
-@app.get("/api/fillers/{language}")
-def filler_clips(language: str):
-    """Filler clip URLs for a language (made once with TTS, cached in web/fillers/<language>/).
-    Empty for a language without filler lines (English) or if TTS fails: the browser then plays none."""
-    from app.language import fillers
-    texts = fillers(language)
-    folder = WEB / "fillers" / language.lower()
-    urls = []
-    for i, text in enumerate(texts):
-        path = folder / f"{i}.wav"
-        if not path.exists():
-            try:
-                sp = tts.speak(text, language)
-            except tts.TTSFailed:
-                continue
-            if sp.mime != "audio/wav":
-                continue                               # edge fallback is mp3: skip rather than mislabel
-            folder.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(sp.audio)
-        urls.append(f"/fillers/{language.lower()}/{i}.wav")
-    return {"language": language, "clips": urls}
-
-
-@app.get("/fillers/{language}/{name}")
-def filler_file(language: str, name: str):
-    path = (WEB / "fillers" / language / name).resolve()
-    if not str(path).startswith(str((WEB / "fillers").resolve())) or not path.exists():
-        return JSONResponse({"error": "not found"}, status_code=404)
-    return FileResponse(path, media_type="audio/wav")
-
-
 @app.get("/api/retailers")
 def retailers():
     """Today's call queue (DNC and nothing-due shown as skipped), for the picker and queue tab."""

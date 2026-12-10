@@ -49,7 +49,7 @@ def test_full_order_through_agent_loop(oms):
     a.respond("haan ji")
     assert a.session.identity_verified                                   # verified in code
     a.respond("Parachute 500 ml 15 bhej do")
-    a.respond("bas itna hi")
+    a.respond("nahi, aur kuch nahi chahiye")         # answer to "और कुछ?": the LLM offers the cross-sell
     rb = a.respond("nahi, trial nahi chahiye")
     assert rb.startswith("आपका ऑर्डर: Parachute Coconut Oil 500 ml, 15 पैक।")
     done = a.respond("haan confirm")
@@ -990,7 +990,7 @@ def test_english_yes_accepted_in_hindi_call(oms, yes):
 
 def test_english_yes_confirms_read_back_in_hindi_call(oms):
     from app.tools import call_tool
-    chat = scripted([call("read_back_order")], [call("confirm_order")], [call("confirm_order")])
+    chat = scripted([call("confirm_order")])        # "bas itna hi" finalizes in code: read-back without the LLM
     a = Agent("R003", oms, chat=chat)
     s = a.session
     call_tool(s, "verify_identity", {"confirmed": True})

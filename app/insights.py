@@ -101,6 +101,8 @@ def visit_list(oms: OMS, store: Store | None = None) -> list[dict]:
             pend = t.get("pending_order")
             extra = f"; order waiting for confirmation ₹{pend['total_value_inr']:,}" if pend else ""
             reasons[rid].append(("high", f"Asked for a person: {str(t.get('reason', ''))[:100]}{extra}"))
+        elif t["kind"] == "discount_followup":
+            reasons[rid].append(("medium", "Discount request: follow up"))
         elif t["kind"] == "language_callback":
             reasons[rid].append(("medium", f"Call back in {t.get('language', 'their language')} (human)"))
         elif t["kind"] == "do_not_call":
@@ -108,7 +110,7 @@ def visit_list(oms: OMS, store: Store | None = None) -> list[dict]:
     for c in oms.calls():
         rid = c.get("retailer_id")
         r = store.retailers.get(rid)
-        if r and c.get("outcome") in ("NO_ORDER", "DECLINED") and r["Typical_Order_Value_INR"] >= high_value:
+        if r and c.get("outcome") in ("NO_ORDER", "DECLINED", "DECLINED_PRICE") and r["Typical_Order_Value_INR"] >= high_value:
             reasons[rid].append(("medium", f"High-value retailer (typical order ₹{int(r['Typical_Order_Value_INR']):,}) "
                                            f"did not order on the call"))
     oos: dict[str, set] = defaultdict(set)

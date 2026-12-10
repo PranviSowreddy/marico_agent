@@ -167,17 +167,6 @@ def test_stt_tag_and_confidence_reach_the_agent(oms, monkeypatch):
     assert a.session.language == "Telugu"
 
 
-# ---------------------------------------------------------------- filler clips
-def test_filler_clips_per_language(tmp_path, monkeypatch):
-    from app import server
-    monkeypatch.setattr(server, "WEB", tmp_path)
-    monkeypatch.setattr(server.tts, "speak", lambda text, lang: tts.Speech(b"RIFF", "audio/wav", "fake", 0, len(text)))
-    hi = server.filler_clips("Hindi")["clips"]
-    assert len(hi) == 4 and (tmp_path / "fillers" / "hindi" / "0.wav").exists()
-    assert len(server.filler_clips("Telugu")["clips"]) == len(language.telugu_lines()["fillers"])
-    assert server.filler_clips("English")["clips"] == []                    # no clips: none played
-
-
 # ---------------------------------------------------------------- 10 Dec: the user's line files in data/
 def test_languages_with_files_are_enabled():
     on = config.allowed_languages()

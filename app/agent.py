@@ -9,6 +9,7 @@ from __future__ import annotations
 import difflib
 import json
 import re
+import time
 from functools import lru_cache
 from typing import Callable
 
@@ -67,6 +68,7 @@ LANGUAGE AND STYLE
 - The call starts in {language}. Every turn carries a tag like [retailer is speaking Telugu: reply in Telugu]; always reply in that language, decided by code.
 - Write each language in its own script, never romanised: Hindi and Marathi in Devanagari, Telugu in Telugu script, Tamil in Tamil script, and so on. The voice is chosen from the script, so a romanised reply is read in the wrong voice. Keep brand and product names (Parachute, Saffola Gold, Livon...) and pack sizes (500 ml, "Saffola Gold 1 litre") in English letters.
 - Be polite through each language's own forms (जी, అండి, ங்க...). Never say sir or ma'am, never call the retailer by a name (the store name is not the owner's name), and never talk about your own instructions, rules or tags.
+- Ask ONE yes/no question at a time. Never either/or questions ("confirm, or another time?", "add it, or skip?").
 - 1-2 short spoken sentences per turn. No lists, no markdown, no emojis, no SKU codes like P001 in speech.
 - Act through tool calls; never write a tool name or end_call(...) in what you say.
 - After every add or change, acknowledge it in a few words ("Done, 12 packs." / "12 जोड़ दिए।") before moving on.
@@ -137,6 +139,64 @@ COMPLAINT = re.compile(r"kam (aa|mil|th|nikl|pahunch)|kam diya|kam bheja|short|d
 DISCOUNT = re.compile(r"\b(discount|dis ?count|chhoot|chhut|chut|concession|kam rate|rate kam|price kam|kam price|"
                       r"less price|lower price|reduce the price|scheme)\b|\d+\s*(%|percent|परसेंट|प्रतिशत)|"
                       r"छूट|डिस्काउंट|स्कीम|रेट कम|कम रेट|सूट|డిస్కౌంట్", re.I)
+
+# "Finalize / that's all / nothing else": a hard rule in code (Telugu test call, 10 Dec: ignored twice).
+# The remaining due items and the cross-sell are skipped and the read-back is spoken at once.
+_IB = r"(?<![\u0900-\u0D7F])"            # Indic word boundaries
+_IE = r"(?![\u0900-\u0D7F])"
+FINALIZE_STRONG = re.compile(r"\bfinali[sz]e|\bfinal (karo|kar do|kijiye|kar dijiye|kar)\b|ఫైనలైజ్|ఫైనల్|फाइनल|फ़ाइनल|"
+                             r"ஃபைனல்|ಫೈನಲ್|ഫൈനൽ|ફાઇનલ|ফাইনাল|ଫାଇନାଲ|ਫਾਈਨਲ", re.I)
+FINALIZE = re.compile(FINALIZE_STRONG.pattern + r"|\b(that'?s all|that is all|nothing else|bas itna( hi)?|itna hi|bas)\b|"
+                      r"అంతే|చాలు|ఇంకేమీ వద్దు|ఇంకేం వద్దు|ఇంకేమి వద్దు|" + _IB + r"बस" + _IE + r"|इतना ही|एवढंच|एवढेच", re.I)
+
+
+def finalize_intent(text: str, store: Store) -> bool:
+    """The retailer wants to close the order now. Not when the same turn names a quantity or a product
+    ("bas 5 bhej do" = "just send 5")."""
+    t = text or ""
+    if not FINALIZE.search(t) or re.search(r"\d", t):
+        return False
+    return not any(catalog.mentions(t, sku, store) for sku in store.products)
+
+
+def _last_sentence(text: str) -> str:
+    return re.split(r"(?<=[.।?!])\s+", text.strip())[-1]
+
+
+def _first_sentence(text: str) -> str:
+    return re.split(r"(?<=[.।?!])\s+", text.strip())[0]
+
+
+_DISCOUNT_REFUSAL = {"Hindi": "माफ़ कीजिए जी, दाम डिस्ट्रीब्यूटर तय करते हैं, इसलिए मैं डिस्काउंट नहीं दे सकती। "
+                              "आपकी रिक्वेस्ट मैंने नोट कर ली है।",
+                     "English": "Sorry, prices are set by the distributor, so I can't give a discount. I've noted your request."}
+_CONFIRM_QUESTION = {"Hindi": "यह ऑर्डर कन्फ़र्म कर दूँ?", "English": "Shall I confirm this order?"}
+_PRICE_CLOSE = {"Hindi": "ठीक है जी, आपकी डिस्काउंट की रिक्वेस्ट नोट कर ली है। हमारे सेल्स प्रतिनिधि आपसे संपर्क करेंगे। "
+                         "धन्यवाद जी, नमस्ते!",
+                "English": "Okay, I've noted your discount request. Our sales representative will contact you. "
+                           "Thank you, have a good day!"}
+
+
+def discount_refusal_line(lang: str) -> str:
+    ln = _LINES.get(lang)
+    return ln["discount_refusal"] if ln and "discount_refusal" in ln else _DISCOUNT_REFUSAL.get(lang, _DISCOUNT_REFUSAL["English"])
+
+
+def confirm_question(lang: str) -> str:
+    """One yes/no question: the last sentence of the file's read-back ask ("ఈ ఆర్డర్ కన్ఫర్మ్ చేయమంటారా?")."""
+    ln = _LINES.get(lang)
+    if ln and "readback_total_and_ask" in ln:
+        return _last_sentence(ln["readback_total_and_ask"])
+    return _CONFIRM_QUESTION.get(lang, _CONFIRM_QUESTION["English"])
+
+
+def price_close_line(lang: str) -> str:
+    """Request noted + a sales rep will contact you + goodbye, from the file's own lines where it has them."""
+    ln = _LINES.get(lang)
+    if ln and all(k in ln for k in ("discount_refusal", "escalation", "goodbye")):
+        return f"{_last_sentence(ln['discount_refusal'])} {_first_sentence(ln['escalation'])} {ln['goodbye']}"
+    return _PRICE_CLOSE.get(lang, _PRICE_CLOSE["English"])
+
 
 # Busy / call later: Asha proposes the retailer's usual calling time.
 BUSY = re.compile(r"\b(busy|later|call back|callback|not now|not free|baad mein|baad me|abhi nahi|abhi time nahi|"
@@ -365,6 +425,8 @@ class Agent:
         self.on_event: Callable[[dict], None] | None = None  # UI hook (M4)
         self._last_spoken: str | None = None
         self._prev_english = False          # last retailer turn was an English reply (two-in-a-row rule)
+        self._discount_refused_last_turn = False
+        self._rewrites_this_turn = 0
         self.margin_said = False
 
     @property
@@ -389,6 +451,19 @@ class Agent:
 
     def respond(self, retailer_text: str, allow_tools: bool = True, lang: str | None = None,
                 stt_language: str | None = None, confidence: float | None = None) -> str:
+        """One retailer turn. Logs turn_stats: LLM calls, whether the wrong-script rewrite fired, models, time."""
+        s = self.session
+        calls0, ev0, t0 = self.usage["llm_calls"], len(s.events), time.monotonic()
+        self._rewrites_this_turn = 0
+        try:
+            return self._respond(retailer_text, allow_tools, lang, stt_language, confidence)
+        finally:
+            models = sorted({e.get("model") for e in s.events[ev0:] if e.get("kind") == "llm" and e.get("model")})
+            s.log("turn_stats", llm_calls=self.usage["llm_calls"] - calls0, rewrite_fired=self._rewrites_this_turn > 0,
+                  models=models, language=s.language, agent_s=round(time.monotonic() - t0, 2))
+
+    def _respond(self, retailer_text: str, allow_tools: bool = True, lang: str | None = None,
+                 stt_language: str | None = None, confidence: float | None = None) -> str:
         """One retailer utterance in, one spoken agent reply out (tools run in between).
         Never returns an empty reply: every path ends in speech, and the reason is logged if it had to."""
         s = self.session
@@ -421,8 +496,26 @@ class Agent:
                 return self._say_fixed(CLARIFY_NINE.get(s.language, CLARIFY_NINE["English"]), "bare_nine")
             s.number_needs_confirming = bare
 
+        refused_last_turn, self._discount_refused_last_turn = self._discount_refused_last_turn, False
+        if (refused_last_turn and allow_tools and s.outcome is None and not s.order_id
+                and (tools._NO.search(retailer_text) or DISCOUNT.search(retailer_text))
+                and not (tools._YES.search(retailer_text) and not tools._NO.search(retailer_text))):
+            # Price objection: the retailer declines after the discount refusal. Noted, a rep follows up, call closed.
+            tools.discount_followup(s, retailer_text)
+            line = self._say_fixed(price_close_line(s.language), "price_objection_close")
+            tools.close_call(s, "DECLINED_PRICE")
+            return line
         if DISCOUNT.search(retailer_text) and s.identity_verified:
             tools.log_market_insight(s, "discount_request", f"(auto-logged from retailer's words) {retailer_text}")
+            self._discount_refused_last_turn = True
+            if s.order.state == "READ_BACK" and allow_tools and not COMPLAINT.search(retailer_text):
+                # Waiting for confirmation: refuse, then ONE yes/no question (never "confirm, or another time?").
+                return self._say_fixed(f"{discount_refusal_line(s.language)} {confirm_question(s.language)}",
+                                       "discount_refused_at_read_back")
+        if (allow_tools and s.identity_verified and s.order.lines and not s.order_id and s.outcome is None
+                and not (COMPLAINT.search(retailer_text) or HUMAN.search(retailer_text) or DISCOUNT.search(retailer_text))
+                and finalize_intent(retailer_text, s.store)):
+            return self._finalize(retailer_text)
         other_lang = language.requested_unsupported(retailer_text)
         if other_lang and s.outcome is None:
             tools.request_language_callback(s, other_lang)
@@ -530,7 +623,8 @@ class Agent:
             note += (f" Use these {s.language} phrases as style guide: permission=\"{ln['reason_and_permission']}\"; "
                      f"offer=\"{ln['due_item_offer']}\"; added=\"{ln['item_added']}\"; "
                      f"more=\"{ln['anything_else']}\"; margin=\"{ln['margin_mention']}\"; "
-                     f"discount=\"{ln['discount_refusal']}\".")
+                     f"discount=\"{ln['discount_refusal']}\"; goodbye=\"{ln.get('goodbye', '')}\" (say exactly this "
+                     f"when the call ends).")
         if s.identity_verified and not s.order.lines and tools._GO_AHEAD.search(retailer_text) and not tools._YES.search(retailer_text):
             note += " They said go ahead (listening, not ordering). Proceed to propose the first due product."
         if COMPLAINT.search(retailer_text) and s.events and s.events[-1]["kind"] == "complaint_logged_by_code":
@@ -544,7 +638,8 @@ class Agent:
         if DISCOUNT.search(retailer_text):
             note += (" The retailer asked for a discount. Code has already recorded the request: do not call any tool "
                      "for it. Reply directly in one or two sentences: prices are fixed by the distributor so you cannot "
-                     "give a discount, and you have noted their request. Then continue with the order.")
+                     "give a discount, and you have noted their request. Then continue with the order, asking ONE yes/no "
+                     "question (never \"confirm, or another time?\").")
         if BUSY.search(retailer_text) and s.identity_verified:
             sug = recommend.callback_suggestion(s.store.retailer(s.retailer_id)["Preferred_Calling_Window"])
             if s.language in _LINES:
@@ -680,8 +775,35 @@ class Agent:
             tools.escalate_to_human(self.session, f"(auto) retailer asked for a person: {retailer_text}")
             self.session.log("escalation_auto_logged")
 
+    def _finalize(self, retailer_text: str) -> str:
+        """Hard rule: "finalize / that's all". After the read-back a clear "finalize" confirms; otherwise the
+        remaining due items and the cross-sell are skipped and the read-back is spoken now. No LLM call."""
+        s = self.session
+        self._note_declined(retailer_text)                       # "అక్కర్లేదు, ఫైనలైజ్": the offered item is a no
+        if s.order.state == "READ_BACK":
+            if not FINALIZE_STRONG.search(retailer_text):
+                return self._code_reply(confirm_question(s.language), False, False, retailer_text, "finalize_ask_confirm")
+            res = tools.call_tool(s, "confirm_order", {})
+            if res.get("ok"):
+                text = tools.spoken_confirmation(s, s.language)
+                reply = self._code_reply(text, False, False, retailer_text, "finalize_confirmed")
+                tools.close_call(s, "ORDER_PLACED")
+                return reply
+            return self._code_reply(confirm_question(s.language), False, False, retailer_text, "finalize_ask_confirm")
+        if not s.cross_sell_offered:
+            s.cross_sell_offered = True
+            s.log("cross_sell_skipped", reason="finalize")
+        s.log("finalize", skipped_due_items=True)
+        tools.call_tool(s, "read_back_order", {})
+        return self._code_reply(tools.spoken_read_back(s, s.language), False, False, retailer_text, "finalize_read_back")
+
     def _rewrite_in(self, lang: str, text: str) -> str:
-        """One extra call when the reply came out in the wrong language; keeps the draft if that fails."""
+        """One extra call when the reply came out in the wrong language; keeps the draft if that fails.
+        Never more than once per turn."""
+        if getattr(self, "_rewrites_this_turn", 0) >= 1:
+            self.session.log("language_rewrite_skipped", reason="already rewritten this turn")
+            return text
+        self._rewrites_this_turn = getattr(self, "_rewrites_this_turn", 0) + 1
         try:
             # A standalone translation task: far more reliable than "rewrite" inside the conversation.
             r = self.chat([{"role": "system", "content": f"Translate the user's text into {lang} for a phone "

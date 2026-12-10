@@ -16,7 +16,7 @@ from app.data import Store, get_store
 from app.oms import OMS
 from app.order import Order, OrderError
 
-OUTCOMES = {"ORDER_PLACED", "NO_ORDER", "CALLBACK", "ESCALATED", "DNC", "WRONG_PERSON", "DECLINED"}
+OUTCOMES = {"ORDER_PLACED", "NO_ORDER", "CALLBACK", "ESCALATED", "DNC", "WRONG_PERSON", "DECLINED", "DECLINED_PRICE"}
 
 
 class CallBlocked(Exception):
@@ -558,6 +558,16 @@ def schedule_callback(s: CallSession, when: str, reason: str = "") -> dict:
     return {"ok": True, "task": task, "message": "Confirm the callback time to the retailer and close politely."}
 
 
+def discount_followup(s: CallSession, said: str) -> dict:
+    """Price objection: the retailer declined after a discount refusal. A sales rep follows up (visit list)."""
+    if not any(e["kind"] == "discount_followup" for e in s.events):
+        s.oms.add_task(s.call_id, s.retailer_id, "discount_followup",
+                       {"reason": "Discount request: follow up", "retailer_said": said,
+                        "order_value_inr": s.order.summary()["total_value_inr"] if s.order.lines else 0})
+        s.log("discount_followup", said=said)
+    return {"ok": True}
+
+
 def request_language_callback(s: CallSession, lang: str) -> dict:
     """The retailer asked for a language the agent cannot speak: a human calls back in it (once per call)."""
     if not any(e["kind"] == "language_callback" for e in s.events):
@@ -619,7 +629,7 @@ def log_market_insight(s: CallSession, kind: str = "other", details: str = "", *
 
 
 # Outcomes for which ending with unconfirmed items is legitimate (the retailer moved on).
-_CAN_DROP_ITEMS = {"CALLBACK", "ESCALATED", "DNC", "WRONG_PERSON", "DECLINED"}
+_CAN_DROP_ITEMS = {"CALLBACK", "ESCALATED", "DNC", "WRONG_PERSON", "DECLINED", "DECLINED_PRICE"}
 
 
 def end_call(s: CallSession, outcome: str) -> dict:

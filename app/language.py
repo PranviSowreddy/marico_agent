@@ -157,7 +157,10 @@ karna kijiye dijiye aap aapka aapke kya bhai bhaiya theek thik wala wali waala k
 yeh ye woh wo toh hoon hu bol bolo boliye raha rahi rahe kal subah shaam baje dukan dukaan maal paisa paise
 lena lelo dena achha accha acha matlab samjha samjhe pehle pichli pichhle zyada jyada thoda kam ek teen
 chaar paanch das bees pachas sau le lo lijiye lijie dijie bhejiye bhejdo rakh rakho rakhiye chahie hoga
-hogi tha thi gaya gayi diya liya wala nikal ruko rukiye haanji""".split())
+hogi tha thi gaya gayi diya liya wala nikal ruko rukiye haanji itna itni itne utna jitna milega milegi milenge
+mil milta milti lunga lungi lenge lena denge doge dijiye bina sakta sakti sakte chahte chahta chahti hum ham mera
+meri mere tera apna apni koi kuch sab sabhi abhi bhi hi ki ka ke ko se par aaj kal parso phir fir wapas waise
+aisa aise kaisa kaise kab kyun kyon kahan yahan wahan nahi""".split())
 
 
 def allowed(lang: str | None) -> str:
@@ -327,14 +330,3 @@ def script_instruction(lang: str) -> str:
 def reply_instruction(lang: str) -> str:
     """The per-turn tag the LLM sees."""
     return f"[retailer is speaking {lang}: reply in {lang}] {script_instruction(lang)}".strip()
-
-
-HINDI_FILLERS = ["जी, एक सेकंड…", "देखती हूँ…", "एक मिनट…", "ठीक है, देखती हूँ…"]
-
-
-def fillers(language: str) -> list[str]:
-    """Short filler lines played while Asha thinks: Hindi built in, others from the line file. English has none."""
-    if language == "Hindi":
-        return HINDI_FILLERS
-    ln = lines(language) if language in config.allowed_languages() else None
-    return list(ln.get("fillers", [])) if ln else []

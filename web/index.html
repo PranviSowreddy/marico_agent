@@ -249,13 +249,12 @@ function send(obj) { ws.send(JSON.stringify({ voice: $("voice").checked, ...obj 
 
 function handle(m) {
   if (m.type === "blocked") { sys("CALL NOT PLACED: " + m.message, true); setCallUI(false); }
-  else if (m.type === "started") { sys(`Call ${m.call_id} started`); renderCard(m.card); setCallLanguage(m.language); }
+  else if (m.type === "started") { sys(`Call ${m.call_id} started`); renderCard(m.card); }
   else if (m.type === "transcript") {
     const meta = `${m.language || "?"} · ${m.provider} ${m.latency_s}s` + (m.confidence != null ? ` · conf ${(+m.confidence).toFixed(2)}` : "") + (m.low_confidence ? " · LOW CONFIDENCE" : "");
     bubble("ret" + (m.low_confidence ? " low" : ""), m.text || "(nothing heard)", meta);
   }
   else if (m.type === "agent") {
-    stopFiller(); setCallLanguage(m.language);
     const t = m.timing || {}; const parts = [langTag(m.language)];
     if (t.stt_s != null) parts.push(`stt ${t.stt_s}s`); if (t.agent_s != null) parts.push(`agent ${t.agent_s}s`);
     lastAgentBubble = bubble("agent", m.text, parts.join(" · "));
@@ -274,13 +273,13 @@ function handle(m) {
   else if (m.type === "order") renderOrder(m.order);
   else if (m.type === "cost") renderCost(m.cost);
   else if (m.type === "ended") { renderEnd(m); setCallUI(false); setTimeout(loadKpis, 300); }
-  else if (m.type === "error") { stopFiller(); sys(m.message, true); }
+  else if (m.type === "error") sys(m.message, true);
   else if (m.type === "whatsapp") {
     const d = document.createElement("div"); d.className = "wa";
     d.innerHTML = `<div class="wa-h">WhatsApp preview to retailer · mock, not sent</div>${esc(m.text)}`;
     $("chat").appendChild(d); $("chat").scrollTop = 1e9;
   }
-  else if (m.type === "ignored") { stopFiller(); const d = document.createElement("div"); d.className = "sys"; d.textContent = `(${m.reason} audio ignored)`;
+  else if (m.type === "ignored") { const d = document.createElement("div"); d.className = "sys"; d.textContent = `(${m.reason} audio ignored)`;
     $("chat").appendChild(d); $("chat").scrollTop = 1e9; afterAgentTurn(); }
 }
 
@@ -340,19 +339,6 @@ $("textForm").onsubmit = e => {
   e.preventDefault(); const t = $("textIn").value.trim(); if (!t) return;
   bubble("ret", t, "typed"); $("textIn").value = ""; stopListening(); setStatus("thinking"); send({ type: "text", text: t });
 };
-
-// ------------------------------------------------------------------ filler clips in the call's language (none if it has none)
-let callLanguage = null, fillerClips = {}, fillerTimer = null, fillerAudio = null;
-function setCallLanguage(lang) {
-  if (!lang || lang === callLanguage) return; callLanguage = lang;
-  if (!(lang in fillerClips)) { fillerClips[lang] = [];
-    fetch(`/api/fillers/${encodeURIComponent(lang)}`).then(r => r.json()).then(d => { fillerClips[lang] = d.clips || []; }).catch(() => {}); }
-}
-function scheduleFiller() {                     // only if the reply is slow (> 0.7 s)
-  stopFiller(); const clips = fillerClips[callLanguage] || []; if (!clips.length) return;
-  fillerTimer = setTimeout(() => { fillerAudio = new Audio(clips[Math.floor(Math.random() * clips.length)]); fillerAudio.play().catch(() => {}); }, 700);
-}
-function stopFiller() { clearTimeout(fillerTimer); fillerTimer = null; if (fillerAudio) { fillerAudio.pause(); fillerAudio = null; } }
 
 // ------------------------------------------------------------------ playback (no barge-in: mic paused while Asha speaks)
 // A reply arrives as N sentence-sized audio parts; each plays as soon as it and the earlier ones are in.
@@ -441,7 +427,6 @@ function sendAudio(f) {
   let bin = ""; const bytes = new Uint8Array(wav);
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   send({ type: "audio", b64: btoa(bin), mime: "audio/wav", seconds: +(pcm.length / SR_OUT).toFixed(2) });
-  scheduleFiller();
 }
 function downsample(frames, inRate, outRate) {
   const total = frames.reduce((n, f) => n + f.length, 0); const all = new Float32Array(total);
