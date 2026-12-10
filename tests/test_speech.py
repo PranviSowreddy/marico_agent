@@ -49,8 +49,22 @@ def test_sentence_split():
 def test_sarvam_fixed_to_call_language_codemix():
     from app.providers.stt import _sarvam_params, _script_language
     assert _sarvam_params("Hindi") == {"model": "saarika:v2.5", "language_code": "hi-IN", "mode": "codemix"}
+    assert _sarvam_params("Marathi") == {"model": "saarika:v2.5", "language_code": "mr-IN"}
     assert _sarvam_params("English")["language_code"] == "en-IN"
     assert _script_language("हाँ कर दो") == "Hindi" and _script_language("Can you talk in English?") == "English"
+    assert _script_language("हो पाठवा", "Marathi") == "Marathi"
+
+
+def test_marathi_tts_uses_mr_in(monkeypatch):
+    seen = {}
+    def fake_sarvam(text, lang):
+        from app.providers.speech_lang import CODES
+        seen["code"] = CODES.get(lang)
+        return b"wav", "audio/wav"
+    monkeypatch.setattr(tts, "_PROVIDERS", {"sarvam": fake_sarvam, "edge": None})
+    tts._CACHE.clear()
+    sp = tts.speak("नमस्कार जी!", "Marathi")
+    assert seen["code"] == "mr-IN" and sp.provider == "sarvam"
 
 
 def test_other_indic_scripts_become_devanagari():

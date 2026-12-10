@@ -61,8 +61,8 @@ HARD RULES (the tools enforce these; do not fight them)
 - Always finish a call with end_call.
 
 LANGUAGE AND STYLE
-- The call is in {language}. A system note each turn tells you which language to reply in (Hindi or English); follow it.
-- Write Hindi in Devanagari. Keep brand and product names (Parachute, Saffola Gold, Livon...) and pack sizes (500 ml) in English letters.
+- The call is in {language}. A system note each turn tells you which language to reply in (Hindi, Marathi or English); follow it.
+- Write Hindi and Marathi in Devanagari. Keep brand and product names (Parachute, Saffola Gold, Livon...) and pack sizes (500 ml) in English letters.
 - 1-2 short spoken sentences per turn. No lists, no markdown, no emojis, no SKU codes like P001 in speech.
 - Act through tool calls; never write a tool name or end_call(...) in what you say.
 - After every add or change, acknowledge it in a few words ("Done, 12 packs." / "12 जोड़ दिए।") before moving on.
@@ -93,8 +93,12 @@ def clean_speech(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+_MR_BUNDLE = language.marathi_bundle()
+_MR_LINES = _MR_BUNDLE["lines"]
+
 FALLBACK_LINE = {
     "Hindi": "माफ़ कीजिए, लाइन में थोड़ी दिक्कत है। क्या आप अपनी आख़िरी बात दोबारा बोलेंगे?",
+    "Marathi": _MR_LINES["all_providers_failed"],
     "English": "Sorry, the line broke up for a moment. Could you repeat your last point?",
 }
 
@@ -102,13 +106,14 @@ FALLBACK_LINE = {
 # Languages without a template fall back to an LLM-written greeting.
 GREETINGS = {
     "Hindi": "नमस्ते जी! मैं Asha हूँ, Marico की AI sales assistant। {name} से बात हो रही है ना?",
+    "Marathi": _MR_LINES["greeting"],
     "English": "Hello! This is Asha, Marico's AI sales assistant. Am I speaking with {name}?",
 }
 
 # Asking for a person: escalation is guaranteed in code.
 HUMAN = re.compile(r"\b(human|real person|insaan|insan|aadmi se|kisi (aadmi|insaan|vyakti)|sales ?(rep|representative|"
                    r"person|executive|wale|wala)|salesman|manager|agent se baat|person se baat|kisi se baat)\b|"
-                   r"इंसान|आदमी से|किसी व्यक्ति|सेल्समैन|मैनेजर", re.I)
+                   r"इंसान|आदमी से|किसी व्यक्ति|सेल्समैन|मैनेजर|सेल्स प्रतिनिधी", re.I)
 
 # Words that signal a complaint about a past order (code notices; the LLM logs it).
 # "wrong"/"galat" count only about an order, never "wrong number" / "galat number" (live bug, 9 Dec).
@@ -116,13 +121,13 @@ _ORDER_WORD = r"\s+(quantity|qty|item|items|product|products|order|delivery|maal
 COMPLAINT = re.compile(r"kam (aa|mil|th|nikl|pahunch)|kam diya|kam bheja|short|damage|toot|tuta|tuti|expire|kharab|shikayat|"
                        r"complain|missing|nahi aaya|nahin aaya|nahi aaye|less than|leak|"
                        r"\b(wrong|galat|galt)" + _ORDER_WORD + r"|(maal|saman|samaan|order|delivery)\s+galat|"
-                       r"कम आ|कम मिल|खराब|ख़राब|टूट|शिकायत|(गलत|ग़लत)\s+(माल|सामान|ऑर्डर|डिलीवरी|पीस|पैक)|"
+                       r"कम आ|कम मिल|खराब|ख़राब|टूट|शिकायत|तक्रार|(गलत|ग़लत)\s+(माल|सामान|ऑर्डर|डिलीवरी|पीस|पैक)|"
                        r"(माल|सामान|ऑर्डर|डिलीवरी)\s+(गलत|ग़लत)", re.I)
 
 # Discount asks: refused and recorded in code (live bug, 10 Dec: the logging tool crashed and the refusal was lost).
 DISCOUNT = re.compile(r"\b(discount|dis ?count|chhoot|chhut|chut|concession|kam rate|rate kam|price kam|kam price|"
                       r"less price|lower price|reduce the price|scheme)\b|\d+\s*(%|percent|परसेंट|प्रतिशत)|"
-                      r"छूट|डिस्काउंट|स्कीम|रेट कम|कम रेट", re.I)
+                      r"छूट|डिस्काउंट|स्कीम|रेट कम|कम रेट|सूट", re.I)
 
 # Busy / call later: Asha proposes the retailer's usual calling time.
 BUSY = re.compile(r"\b(busy|later|call back|callback|not now|not free|baad mein|baad me|abhi nahi|abhi time nahi|"
@@ -138,24 +143,30 @@ INTERNAL = re.compile(r"\b(system|tool|error|technical|server|database|glitch|bu
 # Words that may precede "ji" without being a name.
 _NOT_NAMES = {"haan", "han", "ha", "theek", "thik", "achha", "accha", "bilkul", "sahi", "namaste", "dhanyavaad",
               "dhanyawad", "shukriya", "okay", "ok", "sure", "thank", "thanks", "yes", "no", "nahi", "boliye", "bolo",
-              "हाँ", "हां", "ठीक", "अच्छा", "बिल्कुल", "सही", "नमस्ते", "धन्यवाद", "शुक्रिया", "बोलिए", "बोलो", "नहीं", "है"}
+              "ho", "hoy", "chalel", "barobar",
+              "हाँ", "हां", "ठीक", "अच्छा", "बिल्कुल", "सही", "नमस्ते", "धन्यवाद", "शुक्रिया", "बोलिए", "बोलो", "नहीं", "है",
+              "हो", "होय", "चालेल", "बरोबर", "माफ", "करा", "नाही"}
 
-# A bare "9" after a yes/no question is often a misheard "no" (नौ): ask, never act.
+# A bare "9" after a yes/no question is often a misheard "no" (नौ/नऊ): ask, never act.
 CLARIFY_NINE = {
     "Hindi": "माफ़ कीजिए जी, आपने 'नहीं' कहा या 9 पैक?",
+    "Marathi": _MR_LINES["no_or_nine"],
     "English": "Sorry, did you say no, or 9 packs?",
 }
 # Used whenever a turn would otherwise end without speech (never silent).
 SAFE_LINE = {
     "Hindi": "माफ़ कीजिए जी, क्या आप एक बार फिर से बता सकते हैं?",
+    "Marathi": _MR_LINES["say_again"],
     "English": "Sorry, could you tell me that once more?",
 }
-_NUM_WORDS = {"nau": "9", "नौ": "9", "nine": "9", "ek": "1", "do": "2", "teen": "3", "char": "4", "paanch": "5",
+_NUM_WORDS = {**{k.lower(): str(v) for k, v in _MR_BUNDLE["number_words"].items()},
+              **{w.lower(): "9" for w in _MR_BUNDLE["ambiguous_with_no"]},
+              "nau": "9", "नौ": "9", "nine": "9", "ek": "1", "do": "2", "teen": "3", "char": "4", "paanch": "5",
               "das": "10", "बारह": "12", "दस": "10", "बीस": "20"}
 
 
 def _bare_number(text: str) -> str | None:
-    """The reply is only a number ("9.", "नौ", "twelve")? Return it as digits."""
+    """The reply is only a number ("9.", "नौ", "नऊ", "twelve")? Return it as digits."""
     t = re.sub(r"[^\w\s\u0900-\u097F]", " ", text or "").strip().lower()
     words = t.split()
     if len(words) == 1:
@@ -163,7 +174,7 @@ def _bare_number(text: str) -> str | None:
         if w.isdigit():
             return w
         return _NUM_WORDS.get(w)
-    if len(words) == 2 and words[0].isdigit() and words[1] in ("piece", "pieces", "pack", "packs", "पीस"):
+    if len(words) == 2 and words[0].isdigit() and words[1] in ("piece", "pieces", "pack", "packs", "पीस", "पॅक"):
         return None   # "9 pieces" is a clear quantity, not a bare number
     return None
 
@@ -171,6 +182,7 @@ def _bare_number(text: str) -> str | None:
 def _is_yes_no_question(text: str | None) -> bool:
     t = (text or "").lower()
     return "?" in t and bool(re.search(r"भेज दूँ|भेज दूं|कर दूँ|कर दूं|चाहिए\?|ले लेंगे|लेंगे\?|ठीक है\?|chalega|"
+                                       r"पाठवू का|करू का|चालेल का|बघाल का|आहे का|येईल का|"
                                        r"shall i|should i|would you|do you want|same again|is that ok|okay\?|ok\?", t))
 
 
@@ -182,6 +194,8 @@ _LANG_HI = {
 
 
 def _language_handoff_line(other_lang: str, reply_lang: str) -> str:
+    if reply_lang == "Marathi":
+        return _MR_LINES["unsupported_language_handoff"].format(language=other_lang)
     if reply_lang == "Hindi":
         hi_lang = _LANG_HI.get(other_lang, other_lang)
         return (f"माफ़ कीजिए जी, मैं अभी सिर्फ़ हिंदी या अंग्रेज़ी में बात कर सकती हूँ। "
@@ -193,12 +207,14 @@ def _language_handoff_line(other_lang: str, reply_lang: str) -> str:
 # Nothing intelligible was heard: answered instantly, without an LLM call.
 REPEAT_LINE = {
     "Hindi": "माफ़ कीजिए जी, मैं समझ नहीं पाई। क्या आप दोबारा बोलेंगे?",
+    "Marathi": _MR_LINES["say_again"],
     "English": "Sorry, I couldn't understand that. Could you please say it again?",
 }
 
 # Callback after the retailer gave a missed call: they reached out first.
 MISSED_CALL_GREETINGS = {
     "Hindi": "नमस्ते जी! आपकी मिस्ड कॉल आई थी। मैं Asha हूँ, Marico की AI sales assistant। {name} से बात हो रही है ना?",
+    "Marathi": _MR_LINES["missed_call_greeting"],
     "English": "Hello! We got your missed call. This is Asha, Marico's AI sales assistant. Am I speaking with {name}?",
 }
 MISSED_CALL_NOTE = ("\nTHIS CALL: a callback to the retailer's missed call (they reached out first). After the shop check, "
@@ -222,7 +238,7 @@ class Agent:
             retailer_name=card["retailer_name"], language=card["preferred_language"],
             public_card=json.dumps(card, ensure_ascii=False))
             + (MISSED_CALL_NOTE if reason == "missed_call" else "")}]
-        self.session.language = language.allowed(self.session.language)   # Hindi or English only
+        self.session.language = language.allowed(self.session.language)
         self.preferred_language = self.session.language
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "llm_calls": 0, "llm_usd": 0.0, "models": {}}
         self.on_event: Callable[[dict], None] | None = None  # UI hook (M4)
@@ -243,7 +259,7 @@ class Agent:
         if template is None:
             # No tools on the greeting: "Hello?" is not an answer to "who am I speaking with".
             return self.respond(OPENING_USER_TURN, allow_tools=False, lang=self.session.language)
-        text = self._last_spoken = template.format(name=r["Retailer_Name"])
+        text = self._last_spoken = template.format(name=r["Retailer_Name"], shop=r["Retailer_Name"])
         self.session.log("said", text=text)
         self.messages += [{"role": "user", "content": OPENING_USER_TURN}, {"role": "assistant", "content": text}]
         self._emit("agent_said", text=text)
@@ -377,6 +393,11 @@ class Agent:
         """Per-turn system note, decided in code: reply language + anything code noticed."""
         s = self.session
         note = language.reply_instruction(s.language)
+        if s.language == "Marathi":
+            note += (f" Use these Marathi phrases as style guide: permission=\"{_MR_LINES['reason_and_permission']}\"; "
+                     f"offer=\"{_MR_LINES['due_item_offer']}\"; added=\"{_MR_LINES['item_added']}\"; "
+                     f"more=\"{_MR_LINES['anything_else']}\"; margin=\"{_MR_LINES['margin_mention']}\"; "
+                     f"discount=\"{_MR_LINES['discount_refusal']}\".")
         if COMPLAINT.search(retailer_text) and s.events and s.events[-1]["kind"] == "complaint_logged_by_code":
             note += (" The retailer just reported a problem with a past order. Code has already logged the complaint "
                      "for a sales representative: do not call log_complaint. Apologise in one sentence, say a sales "
@@ -391,8 +412,13 @@ class Agent:
                      "give a discount, and you have noted their request. Then continue with the order.")
         if BUSY.search(retailer_text) and s.identity_verified:
             sug = recommend.callback_suggestion(s.store.retailer(s.retailer_id)["Preferred_Calling_Window"])
+            if s.language == "Marathi":
+                en_time = sug["English"].replace("tomorrow around ", "")
+                sug_line = _MR_LINES["callback_propose"].format(time=en_time)
+            else:
+                sug_line = sug.get(s.language, sug["English"])
             note += (f" If they want a call later and gave no time, propose their usual time: "
-                     f"\"{sug.get(s.language, sug['English'])}\". Any time they say wins.")
+                     f"\"{sug_line}\". Any time they say wins.")
         declined = self._note_declined(retailer_text)
         if declined:
             note += f" The retailer just declined {declined}: do not offer it again, move on."
@@ -469,6 +495,8 @@ class Agent:
             sku = None
         name = s.store.products[sku]["display"] if sku in s.store.products else None
         if tc["name"] in ("add_item", "update_item") and name:
+            if s.language == "Marathi":
+                return _MR_LINES["exact_quantity"]
             return f"{name} के कितने पैक चाहिए?" if s.language == "Hindi" else f"How many packs of {name} would you like?"
         return SAFE_LINE.get(s.language, SAFE_LINE["English"])
 

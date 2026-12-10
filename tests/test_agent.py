@@ -246,10 +246,14 @@ def test_language_detection(text, lang):
     assert detect(text, "Hindi") == lang
 
 
-def test_only_hindi_and_english_come_out():
-    from app.language import detect, allowed
-    assert detect("दहा पीस पाठवा", "Marathi") == "Hindi"
+def test_only_hindi_and_english_come_out(monkeypatch):
+    from app import config
+    from app.language import detect, allowed, requested_unsupported
+    assert detect("दहा पीस पाठवा", "Marathi") == "Marathi"
     assert detect("ಹಾಂ ಕರ್ದೋ", "Kannada") == "English" and allowed("Tamil") == "English"
+    monkeypatch.setattr(config, "ENABLED_LANGUAGES", ("hi", "en"))
+    assert detect("दहा पीस पाठवा", "Marathi") == "Hindi"
+    assert requested_unsupported("मराठीत बोला") == "Marathi"
 
 
 def test_reply_language_hint_sent_but_not_stored(oms):
@@ -709,3 +713,94 @@ def test_role_not_echoed_back(oms):
                        "Shall I send 13?")
     reply = a.respond("I am the owner's daughter")
     assert "daughter" not in reply and reply.startswith("Thank you ji.") and reply.endswith("Shall I send 13?")
+
+
+# --- Marathi (mr) support from data/marathi_lines.json -----------------------------------------------------
+
+def test_marathi_retailer_starts_in_marathi_and_uses_json_greetings(oms):
+    from app.language import marathi_lines
+    mr = marathi_lines()
+    a = Agent("R008", oms, chat=scripted("धन्यवाद जी!"))
+    assert a.session.language == "Marathi" and a.preferred_language == "Marathi"
+    assert a.opening() == mr["greeting"].format(shop="Patel General Store")
+    b = Agent("R008", oms, chat=scripted("धन्यवाद जी!"), reason="missed_call")
+    assert b.opening() == mr["missed_call_greeting"].format(shop="Patel General Store")
+    a.respond("होय, बोलतोय")
+    assert "Reply in Marathi. Write it in Devanagari script" in a.chat.seen[-1]["messages"][-1]["content"]
+
+
+def test_marathi_code_written_lines_from_json(oms):
+    from app import tools
+    from app.agent import CLARIFY_NINE, FALLBACK_LINE, REPEAT_LINE, _language_handoff_line
+    from app.language import marathi_lines
+    mr = marathi_lines()
+    a = Agent("R008", oms, chat=scripted())
+    tools.call_tool(a.session, "verify_identity", {"confirmed": True})
+    tools.call_tool(a.session, "add_item", {"sku_id": "P001", "quantity": 10})
+    rb = tools.spoken_read_back(a.session, "Marathi")
+    assert rb.startswith(mr["readback_intro"]) and "एकूण 1,760 रुपये. ही ऑर्डर कन्फर्म करू का?" in rb
+    tools.call_tool(a.session, "read_back_order", {})
+    tools.call_tool(a.session, "confirm_order", {})
+    conf = tools.spoken_confirmation(a.session, "Marathi")
+    assert conf.startswith("तुमची ऑर्डर कन्फर्म झाली:") and conf.endswith("एकूण 1,760 रुपये. धन्यवाद जी!")
+    assert REPEAT_LINE["Marathi"] == mr["say_again"]
+    assert FALLBACK_LINE["Marathi"] == mr["all_providers_failed"]
+    assert CLARIFY_NINE["Marathi"] == mr["no_or_nine"]
+    assert _language_handoff_line("Telugu", "Marathi") == mr["unsupported_language_handoff"].format(language="Telugu")
+
+
+@pytest.mark.parametrize("word", ["होय", "चालेल", "ठीक आहे", "बरोबर", "hoy", "chalel", "theek aahe", "barobar",
+                                  "हा बोला.", "हो बोला"])
+def test_marathi_yes_words_verify_and_accept(oms, word):
+    from app import tools
+    a = Agent("R008", oms, chat=scripted("ठीक आहे"))
+    a.opening()
+    a.respond(word)
+    assert a.session.identity_verified
+    if word not in ("हा बोला.", "हो बोला"):
+        assert tools._YES.search(word) and not tools._NO.search(word)
+
+
+def test_daha_does_not_match_ha_in_shop_check(oms):
+    a = Agent("R008", oms, chat=scripted("हे Patel General Store च आहे ना जी?"))
+    a.opening()
+    a.respond("दहा")
+    assert not a.session.identity_verified
+
+
+@pytest.mark.parametrize("word", ["नाही", "नको", "नाय", "राहू दे", "nako", "nay", "rahu de"])
+def test_marathi_no_words_block_and_decline(oms, word):
+    from app import tools
+    a = Agent("R008", oms, chat=scripted("ठीक आहे"))
+    tools.call_tool(a.session, "verify_identity", {"confirmed": True})
+    a._last_spoken = "मागच्या वेळी तुम्ही Parachute Coconut Oil 500 ml चे 10 पॅक घेतले होते. यावेळी 10 पॅक पाठवू का?"
+    a.session.last_agent_text = a._last_spoken
+    a.session.last_retailer_text = word
+    assert tools._NO.search(word) and not tools._requested(a.session, "P001")
+    a.respond(word)
+    assert "P001" in a.session.declined
+
+
+def test_marathi_number_words_guard_and_ambiguous_nine(oms):
+    from app import tools
+    from app.language import marathi_lines
+    a = Agent("R008", oms, chat=scripted("ठीक आहे"))
+    tools.call_tool(a.session, "verify_identity", {"confirmed": True})
+    a.session.last_retailer_text = "Parachute Coconut Oil 500 ml चे दहा पॅक पाठवा"
+    assert tools.call_tool(a.session, "add_item", {"sku_id": "P001", "quantity": 12})["error"] == "quantity_mismatch"
+    assert tools.call_tool(a.session, "add_item", {"sku_id": "P001", "quantity": 10})["ok"]
+    a.session.last_retailer_text = "I don't want anything else"
+    assert tools._single_number(a.session.last_retailer_text) is None       # "don't" must not match "don"
+    for nine in ("नऊ", "nau"):
+        a._last_spoken = "मागच्या वेळी तुम्ही Saffola Gold 1 litre चे 8 पॅक घेतले होते. यावेळी 8 पॅक पाठवू का?"
+        reply = a.respond(nine)
+        assert reply == marathi_lines()["no_or_nine"]
+
+
+@pytest.mark.parametrize("phrase", ["मराठीत बोला", "मराठीत बोलाल का", "marathit bola", "marathi madhe bola", "speak in marathi"])
+def test_switch_to_marathi_and_existing_switches(phrase):
+    from app.language import reply_language, requested_unsupported
+    assert requested_unsupported(phrase) is None
+    assert reply_language(phrase, "Hindi", "Hindi") == "Marathi"
+    assert reply_language("Actually, let's talk in English please.", "Marathi", "Marathi") == "English"
+    assert reply_language("Hindi mein baat kijiye.", "Marathi", "Marathi") == "Hindi"

@@ -104,7 +104,13 @@ HUMAN_TELECALLER_INR_PER_CALL = 15.0
 
 # Languages the agent speaks and understands in this prototype. Anything else heard is treated as
 # unclear audio; retailers whose preferred language is not listed are called in English.
-ALLOWED_LANGUAGES = ("Hindi", "English")
+ENABLED_LANGUAGES = ("hi", "en", "mr")
+_LANGUAGE_BY_CODE = {"hi": "Hindi", "en": "English", "mr": "Marathi"}
+ALLOWED_LANGUAGES = tuple(_LANGUAGE_BY_CODE[c] for c in ENABLED_LANGUAGES if c in _LANGUAGE_BY_CODE)
+
+
+def allowed_languages() -> tuple[str, ...]:
+    return tuple(_LANGUAGE_BY_CODE[c] for c in ENABLED_LANGUAGES if c in _LANGUAGE_BY_CODE)
 
 # ----------------------------------------------------------------------------- feature flags (9 Dec extras)
 WHATSAPP_PREVIEW = True     # mock WhatsApp confirmation after an order (outbox record, never sent)

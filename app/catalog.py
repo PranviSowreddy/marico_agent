@@ -31,8 +31,8 @@ DEVANAGARI_MAP = {
     "बोतल": "bottle", "लीटर": "litre", "आधा": "aadha", "वाला": "wala", "वाली": "wali",
     "चमेली": "chameli", "एलोवेरा": "aloe",
     # number and size words as Sarvam STT writes them
-    "एक": "ek", "पाँच": "paanch", "पांच": "paanch", "किलो": "kilo", "ग्राम": "g", "मिलीलीटर": "ml",
-    "एमएल": "ml", "लिटर": "litre", "हाफ": "half",
+    "एक": "ek", "पाँच": "paanch", "पांच": "paanch", "पाच": "paach", "किलो": "kilo", "ग्राम": "g", "ग्रॅम": "g",
+    "मिलीलीटर": "ml", "एमएल": "ml", "लिटर": "litre", "हाफ": "half",
 }
 
 BRANDS = {

@@ -126,9 +126,10 @@ class Call:
         self.say(self.agent.opening(), voice, {})
 
     def heard_audio(self, audio: bytes, mime: str, seconds: float, voice: bool) -> None:
+        stt_lang = (self.agent.session.language if self.agent and self.agent.session.language == "Marathi"
+                    else (self.agent.preferred_language if self.agent else "Hindi"))
         try:
-            t = stt.transcribe(audio, "speech.wav" if "wav" in mime else "speech.webm", mime, seconds,
-                               self.agent.preferred_language if self.agent else "Hindi")
+            t = stt.transcribe(audio, "speech.wav" if "wav" in mime else "speech.webm", mime, seconds, stt_lang)
         except stt.STTFailed as e:
             self.push({"type": "error", "message": f"Speech recognition failed: {e}"})
             return

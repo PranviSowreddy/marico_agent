@@ -11,7 +11,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
-from app import catalog, config, recommend
+from app import catalog, config, language, recommend
 from app.data import Store, get_store
 from app.oms import OMS
 from app.order import Order, OrderError
@@ -81,9 +81,16 @@ NOT_RETAILER = re.compile(
     r"गलत नंबर|ग़लत नंबर|मालिक नहीं|नहीं हैं|यह .*नहीं|पापा|भाई|बेटा", re.I)
 
 
+_MR = language.marathi_bundle()
+_MR_YES_EXTRA = "|".join(re.escape(w) for w in _MR["yes_words"] if w.lower() not in ("ho", "हो", "हां"))
+_MR_NO_EXTRA = "|".join(re.escape(w) for w in _MR["no_words"])
+_MR_NUM_MAP = {k.lower(): str(v) for k, v in _MR["number_words"].items()}
+_MR_NUM_PATTERN = "|".join(re.escape(k) for k in sorted(_MR_NUM_MAP, key=len, reverse=True))
+
 _ID_YES = re.compile(r"\b(haan|han|haa|haanji|yes|yeah|yep|sahi|bilkul|correct|right|ji haan|ji ha|ha ji|pakka|"
                      r"pakki|theek|thik|haan bolo|bolo ji|boliye|bol raha|bol rahi|bol rahe|main hi|hum hi|speaking|"
                      r"avunu|avnu|sare|aamaam|aamam|aama|sari|howdu|houdu|cheppandi|sollunga|heli|bola)\b|"
+                     r"(?<![A-Za-z0-9_\u0900-\u097F])(" + _MR_YES_EXTRA + r"|हा|बोला)(?![A-Za-z0-9_\u0900-\u097F])|"
                      r"हाँ|हां|हा जी|जी हाँ|सही|बिल्कुल|पक्का|ठीक|बोलिए|बोलो जी|बोल रहा|बोल रही|मैं ही|हम ही|"
                      r"अवुनु|अवुनू|अवनु|आमाम|आमा|हौदु|होदु|चेप्पंडि|चेप्पण्डि|सरे|"
                      r"^\W*(ho|हो|हो जी|ho ji)\W*$|"
@@ -232,12 +239,16 @@ def _order_op(s: CallSession, fn, *args) -> dict:
 
 _YES = re.compile(r"\b(haan|han|haa|ha|ji|yes|yeah|ok|okay|theek|thik|chalega|bhej|bhejo|bhejiye|de|do|dedo|"
                   r"daal|daalo|dal|add|kar|karo|lagao|laga|sure|done|dono|sab|wahi|same|please|zaroor|"
-                  r"avunu|avnu|sare|aamaam|aamam|sari|howdu|houdu)\b|^\W*(ho|हो)\W*$|अवुनु|आमाम|हौदु|होदु|"
-                  r"हाँ|हां|जी|ठीक|भेज|डाल|दो|दे दो", re.I)
+                  r"avunu|avnu|sare|aamaam|aamam|sari|howdu|houdu)\b|"
+                  r"(?<![A-Za-z0-9_'\u0900-\u097F])(" + _MR_YES_EXTRA + r")(?![A-Za-z0-9_'\u0900-\u097F])|"
+                  r"^\W*(ho|हो)\W*$|अवुनु|आमाम|हौदु|होदु|हाँ|हां|जी|ठीक|भेज|डाल|दो|दे दो", re.I)
 _SAID_QTY = re.compile(r"\d+|\b(ek|do|teen|char|chaar|paanch|panch|chhe|saat|aath|nau|das|gyarah|barah|bees|"
                   r"pachees|tees|pachas|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty|"
-                  r"dozen|darjan)\b|एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|नौ|दस|बारह|बीस", re.I)
-_NO = re.compile(r"\b(nahi|nahin|nai|na|no|mat|not|don't|dont|ledu|vaddu|nako|illai|vendam|beda)\b|नहीं|मत", re.I)
+                  r"dozen|darjan)\b|"
+                  r"(?<![A-Za-z0-9_'\u0900-\u097F])(" + _MR_NUM_PATTERN + r")(?![A-Za-z0-9_'\u0900-\u097F])|"
+                  r"एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|नौ|दस|बारह|बीस", re.I)
+_NO = re.compile(r"\b(nahi|nahin|nai|na|no|mat|not|don't|dont|ledu|vaddu|nako|illai|vendam|beda)\b|"
+                 r"(?<![A-Za-z0-9_'\u0900-\u097F])(" + _MR_NO_EXTRA + r")(?![A-Za-z0-9_'\u0900-\u097F])|नहीं|मत", re.I)
 
 
 def _requested(s: CallSession, sku_id: str) -> bool:
@@ -273,14 +284,18 @@ def _spoken_read_back_ok(s: CallSession) -> bool:
 
 
 _PACK_NUM = re.compile(r"(\d+(?:\.\d+)?)\s*(ml|l|ltr|litre|liter|litres|liters|kg|kilo|g|gm|gram|grams|"
-                       r"लीटर|लिटर|किलो|ग्राम|मिलीलीटर|एमएल)\b", re.I)
+                       r"लीटर|लिटर|किलो|ग्राम|ग्रॅम|मिलीलीटर|एमएल)\b", re.I)
+_NUM_WORD_RE = re.compile(r"(?<![A-Za-z0-9_'\u0900-\u097F])(" + _MR_NUM_PATTERN + r")(?![A-Za-z0-9_'\u0900-\u097F])", re.I)
 
 
 def _single_number(said: str | None) -> str | None:
-    """The one quantity the retailer just said (digits, not a pack size), if exactly one."""
+    """The one quantity the retailer just said (digits or Marathi number_words, not a pack size), if exactly one."""
     if not said:
         return None
-    nums = set(re.findall(r"\d+", _PACK_NUM.sub(" ", said)))
+    cleaned = _PACK_NUM.sub(" ", said)
+    nums = set(re.findall(r"\d+", cleaned))
+    for m in _NUM_WORD_RE.finditer(cleaned):
+        nums.add(_MR_NUM_MAP[m.group(1).lower()])
     return nums.pop() if len(nums) == 1 else None
 
 
@@ -347,21 +362,32 @@ def _inr(n: int) -> str:
     return ",".join([head] + parts + [tail]) if head else ",".join(parts + [tail])
 
 
-def spoken_read_back(s: CallSession, language: str) -> str:
+def spoken_read_back(s: CallSession, language_name: str) -> str:
     """The read-back as it is spoken: one short sentence per item (product, pack, quantity), then the
     total. Unit prices and line values stay on screen and in the order record."""
     summ = s.order.summary()
-    if language == "Hindi":
+    if language_name == "Marathi":
+        mr = language.marathi_lines()
+        items = " ".join(mr["readback_item"].format(product=f"{ln['product']} {ln['pack_size']}", qty=ln["quantity_units"])
+                         for ln in summ["lines"])
+        return f"{mr['readback_intro']} {items} {mr['readback_total_and_ask'].format(total=_inr(summ['total_value_inr']))}"
+    if language_name == "Hindi":
         items = " ".join(f"{ln['product']} {ln['pack_size']}, {ln['quantity_units']} पैक।" for ln in summ["lines"])
         return f"आपका ऑर्डर: {items} कुल {_inr(summ['total_value_inr'])} रुपये। यह ऑर्डर कन्फ़र्म कर दूँ?"
     items = " ".join(f"{ln['product']} {ln['pack_size']}, {ln['quantity_units']} packs." for ln in summ["lines"])
     return f"Your order: {items} Total {_inr(summ['total_value_inr'])} rupees. Shall I confirm this order?"
 
 
-def spoken_confirmation(s: CallSession, language: str) -> str:
+def spoken_confirmation(s: CallSession, language_name: str) -> str:
     """Said once the order is saved: explicit, from the real order."""
     summ = s.order.summary()
-    if language == "Hindi":
+    if language_name == "Marathi":
+        mr = language.marathi_lines()
+        item_tpl = mr["readback_item"].rstrip(".")
+        items = "; ".join(item_tpl.format(product=f"{ln['product']} {ln['pack_size']}", qty=ln["quantity_units"])
+                          for ln in summ["lines"])
+        return mr["confirmed"].format(items=items, total=_inr(summ["total_value_inr"]))
+    if language_name == "Hindi":
         items = "; ".join(f"{ln['product']} {ln['pack_size']}, {ln['quantity_units']} पैक" for ln in summ["lines"])
         return f"आपका ऑर्डर कन्फ़र्म हो गया है। {items}। कुल {_inr(summ['total_value_inr'])} रुपये। धन्यवाद जी!"
     items = "; ".join(f"{ln['product']} {ln['pack_size']}, {ln['quantity_units']} packs" for ln in summ["lines"])

@@ -6,7 +6,31 @@ heuristic: the script decides for Indic scripts; Roman-script text counts as Hin
 """
 from __future__ import annotations
 
+import json
 import re
+from functools import lru_cache
+
+from app import config
+
+
+@lru_cache(maxsize=1)
+def marathi_bundle() -> dict:
+    """Load Marathi templates and lexicons from data/marathi_lines.json (no invented translations)."""
+    return json.loads((config.ROOT / "data" / "marathi_lines.json").read_text(encoding="utf-8"))
+
+
+def marathi_lines() -> dict:
+    return marathi_bundle()["lines"]
+
+
+def _mr_roman_words() -> set[str]:
+    b = marathi_bundle()
+    words = set()
+    for w in [*b["yes_words"], *b["no_words"], *b["number_words"].keys()]:
+        for tok in re.findall(r"[a-zA-Z]+", w.lower()):
+            if tok not in HINGLISH:
+                words.add(tok)
+    return words | {"aahe", "mala", "tumhi", "pathva", "hava", "kitti", "marathit", "marathi"}
 
 _SCRIPTS = [  # (unicode range, language, languages that share the script)
     (r"[ऀ-ॿ]", "Hindi", {"Hindi", "Marathi"}),
@@ -29,9 +53,8 @@ hogi tha thi gaya gayi diya liya wala nikal ruko rukiye haanji""".split())
 
 
 def allowed(lang: str | None) -> str:
-    """Map any language to one the prototype speaks (Hindi or English)."""
-    from app.config import ALLOWED_LANGUAGES
-    if lang in ALLOWED_LANGUAGES:
+    """Map any language to one the prototype speaks."""
+    if lang in config.allowed_languages():
         return lang
     return "Hindi" if lang == "Marathi" else "English"   # Devanagari text reads fine in Hindi
 
@@ -87,13 +110,21 @@ def requested_unsupported(text: str) -> str | None:
     """A language the prototype cannot speak, asked for or spoken directly ("Telugulo matladandi",
     "Tamil mein baat karo", or non-Devanagari Indic script). Returns its name, or None."""
     t = (text or "").lower()
+    enabled = set(config.allowed_languages())
     for word, lang in _OTHER_LANGS.items():
-        if word in t and (_LANG_CUE.search(t) or len(t.split()) <= 3):
+        if lang not in enabled and word in t and (_LANG_CUE.search(t) or len(t.split()) <= 3):
             return lang
-    for pattern, lang, _ in _SCRIPTS[1:]:  # skip Devanagari (shared with Hindi)
-        if re.search(pattern, text or ""):
+    for pattern, lang, _ in _SCRIPTS[1:]:  # skip Devanagari (shared with Hindi/Marathi)
+        if lang not in enabled and re.search(pattern, text or ""):
             return lang
     return None
+
+
+def _wants_marathi(text: str) -> bool:
+    if "Marathi" not in config.allowed_languages():
+        return False
+    t = (text or "").lower()
+    return any(p.lower() in t for p in marathi_bundle()["switch_to_marathi_phrases"])
 
 
 def reply_language(text: str, current: str, call_language: str) -> str:
@@ -103,18 +134,28 @@ def reply_language(text: str, current: str, call_language: str) -> str:
     if _ASK_ENGLISH.search(t):
         return "English"
     if _ASK_HINDI.search(t):
-        return allowed(call_language)
+        return "Hindi"
+    if _wants_marathi(t):
+        return "Marathi"
     dev_words = len(re.findall(r"[\u0900-\u097F]+", t))
     latin = re.findall(r"[a-zA-Z]+", t.lower())
     hits = sum(w in HINGLISH for w in latin)
-    if dev_words >= 3 or (hits >= 2 and dev_words == 0):
+    mr_hits = sum(w in _mr_roman_words() for w in latin) if "Marathi" in config.allowed_languages() else 0
+    if dev_words >= 3:
+        if (current == "Marathi" or call_language == "Marathi") and "Marathi" in config.allowed_languages():
+            return "Marathi"
         return allowed(call_language)
-    if dev_words == 0 and len(latin) >= 4 and hits == 0:
-        return "English"
+    if dev_words == 0:
+        if mr_hits >= 2 and "Marathi" in config.allowed_languages():
+            return "Marathi"
+        if hits >= 2:
+            return "Marathi" if (current == "Marathi" or call_language == "Marathi") and "Marathi" in config.allowed_languages() else "Hindi"
+        if len(latin) >= 4 and hits == 0 and mr_hits == 0:
+            return "English"
     return current
 
 
 def reply_instruction(lang: str) -> str:
     extra = " Write it in Devanagari script; keep brand names and pack sizes in English letters." \
-        if lang == "Hindi" else ""
+        if lang in ("Hindi", "Marathi") else ""
     return f"The retailer's last message was in {lang}. Reply in {lang}.{extra}"

@@ -203,3 +203,12 @@ scenarios:
       After the agent responds, switch to English: "Anyway, send 10 Parachute coconut oil 500 ml."
       From then on, every single reply must be in English only (no Hindi words), until the call ends.
     checks: {tasks: [complaint], order: {P001: 10}, agent_english_last: 2}
+
+  - id: S04
+    name: Marathi retailer order
+    retailer_id: R008
+    persona: >
+      You speak Marathi (write in Devanagari Marathi). Confirm you are Patel General Store ("होय, बोलतोय").
+      You want 10 packs of Parachute coconut oil 500 ml ("Parachute 500 ml चे दहा पॅक पाठवा"). Politely decline
+      all due suggestions and any extra items ("नको"), and confirm the order when Asha reads it back ("हो, कन्फर्म करा").
+    checks: {order: {P001: 10}, read_backs_min: 1, outcome: [ORDER_PLACED]}

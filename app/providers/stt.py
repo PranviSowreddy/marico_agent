@@ -66,13 +66,17 @@ def to_devanagari(text: str) -> str:
     return "".join(out)
 
 
-def _script_language(text: str) -> str | None:
-    """Language from the transcript's script (Devanagari -> Hindi, Latin -> English). The STT tag is not
+def _script_language(text: str, call_language: str = "Hindi") -> str | None:
+    """Language from the transcript's script (Devanagari -> Hindi/Marathi, Latin -> English). The STT tag is not
     trusted: in auto mode it labelled Hindi as Kannada/Bengali."""
     import re
     dev = len(re.findall(r"[\u0900-\u097F]", text))
     lat = len(re.findall(r"[A-Za-z]", text))
-    return None if not dev + lat else ("Hindi" if dev >= lat else "English")
+    if not dev + lat:
+        return None
+    if dev >= lat:
+        return "Marathi" if call_language == "Marathi" and "Marathi" in config.allowed_languages() else "Hindi"
+    return "English"
 
 
 def _sarvam(audio: bytes, filename: str, mime: str, call_language: str = "Hindi") -> tuple[str, str | None, float | None]:
@@ -85,7 +89,7 @@ def _sarvam(audio: bytes, filename: str, mime: str, call_language: str = "Hindi"
     r.raise_for_status()
     d = r.json()
     text = to_devanagari(d.get("transcript", ""))   # STT still slips into other scripts sometimes
-    return text, _script_language(text), d.get("language_probability")
+    return text, _script_language(text, call_language), d.get("language_probability")
 
 
 def _sarvam_params(call_language: str) -> dict:
@@ -108,10 +112,10 @@ def _whisper(audio: bytes, filename: str, mime: str, call_language: str = "Hindi
     lps = [s["avg_logprob"] if isinstance(s, dict) else s.avg_logprob for s in segs]
     conf = math.exp(sum(lps) / len(lps)) if lps else None
     lang = name_for(getattr(r, "language", None))
-    if lang not in ("Hindi", "English"):   # Whisper guessed another language: treat as unclear
+    if lang not in config.allowed_languages():   # Whisper guessed another language: treat as unclear
         conf = 0.0
     text = to_devanagari(r.text.strip())
-    return text, _script_language(text) or lang, conf
+    return text, _script_language(text, call_language) or lang, conf
 
 
 _PROVIDERS = {"sarvam": _sarvam, "groq_whisper": _whisper}
