@@ -2,6 +2,7 @@
   "_note": "Tamil (ta) versions of Asha's code-written lines, same keys and {placeholders} as marathi_lines.json and telugu_lines.json. Spoken, polite Tamil (not formal written Tamil). MUST be checked by a native Tamil speaker before enabling. Brand names and pack sizes stay in English. 'confirmed' is the short version.",
   "language_code": "ta-IN",
   "lines": {
+    "switch_ack": "சரிங்க.",
     "greeting": "வணக்கம்! நான் Asha, Marico-வின் AI sales assistant. {shop} தானே பேசுறீங்க?",
     "missed_call_greeting": "வணக்கம்! உங்க மிஸ்டு கால் வந்தது. நான் Asha, Marico-வின் AI sales assistant. {shop} தானே பேசுறீங்க?",
     "shop_check_retry": "இது {shop} தானே?",

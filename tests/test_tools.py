@@ -379,10 +379,19 @@ def test_update_item_on_new_product_gets_add_guards(call):              # replay
 
 def test_declined_product_is_not_added_unless_named(call):
     call.declined.add("P010")
-    call.last_agent_text, call.last_retailer_text = "Saffola Oats 1 kg के 7 भेज दूँ?", "haan 9 bhej do"
+    call.last_agent_text, call.last_retailer_text = "और कुछ?", "haan 9 bhej do"     # not on offer now
     assert call_tool(call, "add_item", {"sku_id": "P010", "quantity": 9})["error"] == "not_requested"
     call.last_retailer_text = "achha Saffola Oats 1 kg 9 bhej do"          # they ask for it themselves
     assert call_tool(call, "add_item", {"sku_id": "P010", "quantity": 9})["ok"]
+
+
+def test_declined_product_reoffered_and_answered_with_quantity_is_added(call):   # R034, 10 Dec
+    call.declined.add("P010")
+    call.last_agent_text, call.last_retailer_text = "Saffola Oats 1 kg के 7 भेज दूँ?", "haan 9 bhej do"
+    assert call_tool(call, "add_item", {"sku_id": "P010", "quantity": 9})["ok"] and "P010" not in call.declined
+    call.declined.add("P006")
+    call.last_agent_text, call.last_retailer_text = "Saffola Gold 1 litre के 9 भेज दूँ?", "nahi"
+    assert call_tool(call, "add_item", {"sku_id": "P006", "quantity": 9})["error"] == "not_requested"
 
 
 def test_cross_sell_comes_before_read_back(call):

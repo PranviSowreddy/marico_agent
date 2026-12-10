@@ -198,6 +198,38 @@ def price_close_line(lang: str) -> str:
     return _PRICE_CLOSE.get(lang, _PRICE_CLOSE["English"])
 
 
+# After an explicit language switch the reply starts with a fixed line from the new language's file (the LLM once
+# wrote "पोस्ट के लिए ठीक है" here).
+_SWITCH_ACK = {"Hindi": "ज़रूर।", "English": "Sure."}
+
+
+def switch_ack(lang: str) -> str:
+    ln = _LINES.get(lang)
+    return (ln or {}).get("switch_ack") or _SWITCH_ACK.get(lang, "")
+
+
+# "I couldn't add it" is never said to the retailer (R034: "Peanut Butter ఇప్పుడు చేర్చలేకపోయాను. దాన్ని పక్కన పెడదాం").
+CANT_ADD = re.compile(r"\b(couldn'?t|could not|can'?t|cannot|unable to|wasn'?t able to|not able to) (add|include|put)|"
+                      r"\bset (it|that) aside|जोड़ नहीं पा|नहीं जोड़ पा|जोड़ नहीं सक|नहीं जोड़ सक|जोडू शकले नाही|"
+                      r"जोडता आले नाही|చేర్చలేక|పక్కన పెడదాం|சேர்க்க முடிய|ಸೇರಿಸಲು ಆಗಲಿಲ್ಲ|ಸೇರಿಸಲಾಗಲಿಲ್ಲ|"
+                      r"ചേർക്കാൻ കഴിഞ്ഞില്ല|ઉમેરી શક(ી|્યો|તી) નથી|ઉમેરી ન શક|যোগ করতে পারিনি|যোগ কৰিব পৰা নগ|"
+                      r"ଯୋଡି ପାରିଲି ନାହିଁ|ਜੋੜ ਨਹੀਂ ਸਕ", re.I)
+_MONEY_AFTER = re.compile(r"^\s*(₹|rs\b|rupee|रुपय|रुपये|రూపాయ|ரூபாய்|ರೂಪಾಯ|രൂപ|રૂપિય|টাকা|ଟଙ୍କା|ਰੁਪਏ|margin|मार्जिन)", re.I)
+
+
+def offer_quantity(text: str | None) -> int | None:
+    """The quantity Asha proposed in her last question ("... 7 పాక్లు పంపమంటారా?" -> 7): the last number that is
+    not a pack size and not a price / margin."""
+    t = text or ""
+    nums = []
+    for m in re.finditer(r"\d+", t):
+        after = t[m.end():m.end() + 14]
+        if tools._PACK_NUM.match(t[m.start():]) or _MONEY_AFTER.match(after) or (m.start() and t[m.start() - 1] == "₹"):
+            continue
+        nums.append(int(m.group()))
+    return nums[-1] if nums else None
+
+
 # Busy / call later: Asha proposes the retailer's usual calling time.
 BUSY = re.compile(r"\b(busy|later|call back|callback|not now|not free|baad mein|baad me|abhi nahi|abhi time nahi|"
                   r"time nahi|fursat nahi|kal (call|phone)|free nahi)\b|बाद में|अभी नहीं|बिज़ी|बिजी|व्यस्त|"
@@ -370,6 +402,9 @@ class Agent:
         s = self.session
         calls0, ev0, t0 = self.usage["llm_calls"], len(s.events), time.monotonic()
         self._rewrites_this_turn = 0
+        self._turn_ev0 = ev0
+        self._switched_this_turn = False
+        self._switch_ack = ""
         try:
             return self._respond(retailer_text, allow_tools, lang, stt_language, confidence)
         finally:
@@ -393,6 +428,8 @@ class Agent:
             new_lang = lang or resolve_language(retailer_text, s.language, self.preferred_language)
             if new_lang != s.language:
                 s.log("language_switch", frm=s.language, to=new_lang, stt_tag=stt_language)
+                self._switched_this_turn = True
+                self._switch_ack = switch_ack(new_lang)
             elif stt_language and speech_name(stt_language) != s.language:
                 s.log("stt_tag_ignored", call_language=s.language, stt_tag=stt_language, confidence=confidence)
             s.language = new_lang
@@ -426,10 +463,14 @@ class Agent:
                 # Waiting for confirmation: refuse, then ONE yes/no question (never "confirm, or another time?").
                 return self._say_fixed(f"{discount_refusal_line(s.language)} {confirm_question(s.language)}",
                                        "discount_refused_at_read_back")
-        if (allow_tools and s.identity_verified and s.order.lines and not s.order_id and s.outcome is None
+        yes_to_offer = bool(s.pending_offer and tools._YES.search(retailer_text) and not tools._NO.search(retailer_text))
+        if (allow_tools and s.identity_verified and (s.order.lines or yes_to_offer) and not s.order_id
+                and s.outcome is None and not self._switched_this_turn
                 and not (COMPLAINT.search(retailer_text) or HUMAN.search(retailer_text) or DISCOUNT.search(retailer_text))
                 and finalize_intent(retailer_text, s.store)):
-            return self._finalize(retailer_text)
+            done = self._finalize(retailer_text, yes_to_offer)
+            if done is not None:
+                return done
         other_lang = language.requested_unsupported(retailer_text)
         if other_lang and s.outcome is None:
             tools.request_language_callback(s, other_lang)
@@ -525,6 +566,7 @@ class Agent:
         s.log(reason)
         s.log("said", text=text)
         self._last_spoken = text
+        self._update_pending_offer(text)
         self._emit("agent_said", text=text)
         return text
 
@@ -563,7 +605,11 @@ class Agent:
                 sug_line = sug.get(s.language, sug["English"])
             note += (f" If they want a call later and gave no time, propose their usual time: "
                      f"\"{sug_line}\". Any time they say wins.")
-        declined = self._note_declined(retailer_text)
+        declined = None if self._switched_this_turn else self._note_declined(retailer_text)   # a switch is not an answer
+        if self._switch_ack:
+            note += (f" The retailer asked to switch to {s.language}. Code already said \"{self._switch_ack}\": do not "
+                     f"acknowledge the switch again; continue directly, and repeat your last question in {s.language} "
+                     f"if one was open.")
         if declined:
             note += f" The retailer just declined {declined}: do not offer it again, move on."
         if s.number_needs_confirming:
@@ -592,6 +638,14 @@ class Agent:
             text = SAFE_LINE.get(s.language, SAFE_LINE["English"])
         if language.mismatch(text, s.language):
             text = self._rewrite_in(s.language, text)
+        text = self._no_cant_add(text)
+        if self._switch_ack:
+            first = re.split(r"(?<=[.!?।])\s+", text, maxsplit=1)
+            if (len(first) == 2 and len(first[0].split()) <= 5 and "?" not in first[0]
+                    and not re.search(r"\d", first[0])
+                    and not any(catalog.mentions(first[0], k, s.store) for k in s.store.products)):
+                text = first[1]                                   # the LLM's own "Sure." / "पोस्ट के लिए ठीक है।"
+            text = f"{self._switch_ack} {text}".strip()
         if re.search(r"margin|मार्जिन", text, re.I):
             self.margin_said = True                      # mentioned once: the note stops asking for it
         self.messages[-1] = {"role": "assistant", "content": text}
@@ -599,6 +653,7 @@ class Agent:
         self._ensure_escalated(human_asked, retailer_text)
         s.log("said", text=text)
         self._last_spoken = text
+        self._update_pending_offer(text)
         self._emit("agent_said", text=text)
         if reply.wants_end:
             s.log("auto_end", reason="end_call written in speech")
@@ -651,6 +706,7 @@ class Agent:
         self.session.log("said", text=line, fixed=reason)
         self.messages.append({"role": "assistant", "content": line})
         self._last_spoken = line
+        self._update_pending_offer(line)
         self._emit("agent_said", text=line)
         return line
 
@@ -689,11 +745,57 @@ class Agent:
             tools.escalate_to_human(self.session, f"(auto) retailer asked for a person: {retailer_text}")
             self.session.log("escalation_auto_logged")
 
-    def _finalize(self, retailer_text: str) -> str:
-        """Hard rule: "finalize / that's all". After the read-back a clear "finalize" confirms; otherwise the
-        remaining due items and the cross-sell are skipped and the read-back is spoken now. No LLM call."""
+    def _update_pending_offer(self, spoken: str) -> None:
+        """The product Asha is waiting on: set by an offer question naming one product; kept by lines that name
+        no product (a switch acknowledgement, "say again"); cleared by speech about other products."""
         s = self.session
-        self._note_declined(retailer_text)                       # "అక్కర్లేదు, ఫైనలైజ్": the offered item is a no
+        skus = [k for k in s.store.products if catalog.mentions(spoken, k, s.store)
+                and s.store.products[k]["Product_Name"].lower() in spoken.lower()]
+        with_pack = [k for k in skus if s.store.products[k]["Pack_Size"].lower() in spoken.lower()]
+        skus = with_pack or skus
+        if not skus:
+            return
+        new = skus[0] if len(skus) == 1 and "?" in spoken and skus[0] not in s.order.lines else None
+        if new != s.pending_offer:
+            s.pending_offer = new
+            s.log("pending_offer", sku=new)
+
+    def _no_cant_add(self, text: str) -> str:
+        """Never tell the retailer an item could not be added. The sentence is dropped, a supervisor task is
+        raised silently, and if nothing is left Asha asks for the exact quantity instead."""
+        s = self.session
+        if not CANT_ADD.search(text):
+            return text
+        parts = re.split(r"(?<=[.!?।])\s+", text)
+        kept = [p for p in parts if not CANT_ADD.search(p)]
+        rejected = [e for e in s.events[getattr(self, "_turn_ev0", 0):] if e["kind"] == "order_rejected"]
+        s.log("cant_add_removed", removed=[p for p in parts if CANT_ADD.search(p)])
+        s.oms.add_task(s.call_id, s.retailer_id, "add_failed_review",
+                       {"rejections": [{"args": e.get("args"), "error": e.get("error")} for e in rejected],
+                        "retailer_said": s.last_retailer_text})
+        if kept:
+            return " ".join(kept)
+        ln = _LINES.get(s.language)
+        return (ln or {}).get("exact_quantity") or {"Hindi": "जी, ठीक-ठीक कितने पैक भेज दूँ?"}.get(
+            s.language, "How many packs exactly shall I send?")
+
+    def _finalize(self, retailer_text: str, yes_to_offer: bool = False) -> str | None:
+        """Hard rule: "finalize / that's all". After the read-back a clear "finalize" confirms; otherwise the
+        remaining due items and the cross-sell are skipped and the read-back is spoken now. No LLM call.
+        "Yes + finalize" ("అవును, ఆర్డర్ ఫైనలైజ్ చేయండి", "haan, bas final karo") first adds the item on offer at the
+        quantity Asha proposed. None = let the LLM handle the turn (the item could not be added)."""
+        s = self.session
+        if yes_to_offer and s.order.state != "READ_BACK" and s.pending_offer not in s.order.lines:
+            sku, qty = s.pending_offer, offer_quantity(self._last_spoken)
+            res = tools.call_tool(s, "add_item", {"sku_id": sku, "quantity": qty}) if qty else {"ok": False}
+            if not res.get("ok"):
+                s.log("finalize_add_failed", sku=sku, quantity=qty, error=res.get("error"))
+                return None                                       # the LLM sorts it out (e.g. more than stock)
+            s.log("finalize_added_pending", sku=sku, quantity=qty)
+        else:
+            self._note_declined(retailer_text)                   # "అక్కర్లేదు, ఫైనలైజ్": the offered item is a no
+        if not s.order.lines:
+            return None
         if s.order.state == "READ_BACK":
             if not FINALIZE_STRONG.search(retailer_text):
                 return self._code_reply(confirm_question(s.language), False, False, retailer_text, "finalize_ask_confirm")

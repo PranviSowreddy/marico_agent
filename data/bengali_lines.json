@@ -2,6 +2,7 @@
   "_note": "Bengali (bn) lines, same keys/{placeholders} as the Telugu file. Spoken polite Bengali; uses 'টাকা' for rupees. NEEDS native-speaker check; ship OFF until checked. Brand names and pack sizes stay in English. Note: 'নয়/noy' (9) sounds like 'no'.",
   "language_code": "bn-IN",
   "lines": {
+    "switch_ack": "অবশ্যই।",
     "greeting": "নমস্কার! আমি Asha, Marico-র AI sales assistant. {shop} থেকে বলছেন তো?",
     "missed_call_greeting": "নমস্কার! আপনার মিসড কল এসেছিল। আমি Asha, Marico-র AI sales assistant. {shop} থেকে বলছেন তো?",
     "shop_check_retry": "এটা {shop} তো?",

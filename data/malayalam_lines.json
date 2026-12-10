@@ -2,6 +2,7 @@
   "_note": "Malayalam (ml) lines, same keys/{placeholders} as the Telugu file. Spoken polite Malayalam. NEEDS native-speaker check; ship OFF until checked. Brand names and pack sizes stay in English.",
   "language_code": "ml-IN",
   "lines": {
+    "switch_ack": "തീർച്ചയായും.",
     "greeting": "നമസ്കാരം! ഞാൻ Asha, Marico-യുടെ AI sales assistant. {shop} അല്ലേ സംസാരിക്കുന്നത്?",
     "missed_call_greeting": "നമസ്കാരം! നിങ്ങളുടെ മിസ്ഡ് കോൾ വന്നിരുന്നു. ഞാൻ Asha, Marico-യുടെ AI sales assistant. {shop} അല്ലേ സംസാരിക്കുന്നത്?",
     "shop_check_retry": "ഇത് {shop} അല്ലേ?",

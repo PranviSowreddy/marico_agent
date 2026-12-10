@@ -2,6 +2,7 @@
   "_note": "Assamese (as) lines, same keys/{placeholders} as the Telugu file. Spoken polite Assamese; uses 'টকা' for rupees. NEEDS native-speaker check; ship OFF until checked. Brand names and pack sizes stay in English. IMPORTANT: check whether Sarvam's speech-to-text and text-to-speech support Assamese; if not, Assamese stays on the human handoff even with this file. Note: 'ন/no' (9) sounds like 'no'.",
   "language_code": "as-IN",
   "lines": {
+    "switch_ack": "নিশ্চয়।",
     "greeting": "নমস্কাৰ! মই Asha, Marico-ৰ AI sales assistant. {shop}ৰ পৰা কৈছে নহয়নে?",
     "missed_call_greeting": "নমস্কাৰ! আপোনাৰ মিছড কল আহিছিল। মই Asha, Marico-ৰ AI sales assistant. {shop}ৰ পৰা কৈছে নহয়নে?",
     "shop_check_retry": "এইটো {shop} নহয়নে?",

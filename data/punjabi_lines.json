@@ -2,6 +2,7 @@
   "_note": "Punjabi (pa) lines in Gurmukhi script, same keys/{placeholders} as the Telugu file. Spoken polite Punjabi. NEEDS native-speaker check; ship OFF until checked. Brand names and pack sizes stay in English. Punjabi is NOT in the case dataset, so no retailer is assigned it; add it only to show the language pack is extensible. Note: 'ਨੌਂ/naun' (9) can sound like 'no'.",
   "language_code": "pa-IN",
   "lines": {
+    "switch_ack": "ਜ਼ਰੂਰ ਜੀ।",
     "greeting": "ਸਤ ਸ੍ਰੀ ਅਕਾਲ ਜੀ! ਮੈਂ Asha, Marico ਦੀ AI sales assistant. ਤੁਸੀਂ {shop} ਤੋਂ ਬੋਲ ਰਹੇ ਹੋ ਨਾ?",
     "missed_call_greeting": "ਸਤ ਸ੍ਰੀ ਅਕਾਲ ਜੀ! ਤੁਹਾਡੀ ਮਿਸਡ ਕਾਲ ਆਈ ਸੀ। ਮੈਂ Asha, Marico ਦੀ AI sales assistant. ਤੁਸੀਂ {shop} ਤੋਂ ਬੋਲ ਰਹੇ ਹੋ ਨਾ?",
     "shop_check_retry": "ਇਹ {shop} ਹੀ ਹੈ ਨਾ?",

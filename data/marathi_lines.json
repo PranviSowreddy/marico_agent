@@ -2,6 +2,7 @@
   "_note": "Marathi (mr) versions of Asha's code-written lines. Placeholders in {braces} must match the Hindi/English templates in the code. Have a native Marathi speaker check before enabling. Brand names and pack sizes stay in English.",
   "language_code": "mr-IN",
   "lines": {
+    "switch_ack": "नक्की.",
     "greeting": "नमस्कार जी! मी Asha, Marico ची AI sales assistant. {shop} शी बोलतेय ना?",
     "missed_call_greeting": "नमस्कार जी! तुमचा मिस्ड कॉल आला होता. मी Asha, Marico ची AI sales assistant. {shop} शी बोलतेय ना?",
     "shop_check_retry": "हे {shop} च आहे ना जी?",

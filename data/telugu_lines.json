@@ -2,6 +2,7 @@
   "_note": "Telugu (te) versions of Asha's code-written lines, same keys and {placeholders} as marathi_lines.json. Check by a native Telugu speaker before enabling. Brand names and pack sizes stay in English. 'confirmed' is the short version (items are already in the read-back and the WhatsApp preview).",
   "language_code": "te-IN",
   "lines": {
+    "switch_ack": "సరే అండి.",
     "greeting": "నమస్కారం అండి! నేను Asha, Marico AI sales assistant ని. {shop} తో మాట్లాడుతున్నానా?",
     "missed_call_greeting": "నమస్కారం అండి! మీ మిస్డ్ కాల్ వచ్చింది. నేను Asha, Marico AI sales assistant ని. {shop} తో మాట్లాడుతున్నానా?",
     "shop_check_retry": "ఇది {shop} యేనా అండి?",

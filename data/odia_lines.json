@@ -2,6 +2,7 @@
   "_note": "Odia (or) lines, same keys/{placeholders} as the Telugu file. Spoken polite Odia; uses 'ଟଙ୍କା' for rupees. NEEDS native-speaker check; ship OFF until checked. Brand names and pack sizes stay in English. Sarvam's code for Odia may be 'od-IN' rather than 'or-IN': check its docs. Note: 'ନଅ/naa' (9) sounds like 'na' (no).",
   "language_code": "od-IN",
   "lines": {
+    "switch_ack": "ନିଶ୍ଚୟ।",
     "greeting": "ନମସ୍କାର! ମୁଁ Asha, Marico ର AI sales assistant. {shop} ରୁ କହୁଛନ୍ତି ତ?",
     "missed_call_greeting": "ନମସ୍କାର! ଆପଣଙ୍କ ମିସ୍ଡ କଲ୍ ଆସିଥିଲା। ମୁଁ Asha, Marico ର AI sales assistant. {shop} ରୁ କହୁଛନ୍ତି ତ?",
     "shop_check_retry": "ଏହା {shop} ତ?",

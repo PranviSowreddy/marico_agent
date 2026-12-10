@@ -2,6 +2,7 @@
   "_note": "Gujarati (gu) lines, same keys/{placeholders} as the Telugu file. Spoken polite Gujarati. NEEDS native-speaker check; ship OFF until checked. Brand names and pack sizes stay in English. Note: 'nav' (9) can sound like 'no'; 'be' (2) is also an English word.",
   "language_code": "gu-IN",
   "lines": {
+    "switch_ack": "ચોક્કસ.",
     "greeting": "નમસ્તે! હું Asha, Marico ની AI sales assistant. {shop} માંથી વાત કરો છો ને?",
     "missed_call_greeting": "નમસ્તે! તમારો મિસ્ડ કોલ આવ્યો હતો. હું Asha, Marico ની AI sales assistant. {shop} માંથી વાત કરો છો ને?",
     "shop_check_retry": "આ {shop} જ છે ને?",

@@ -2,6 +2,7 @@
   "_note": "Kannada (kn) lines, same keys/{placeholders} as the Telugu file. Spoken polite Kannada. NEEDS native-speaker check; ship OFF until checked. Brand names and pack sizes stay in English.",
   "language_code": "kn-IN",
   "lines": {
+    "switch_ack": "ಖಂಡಿತ.",
     "greeting": "ನಮಸ್ಕಾರ! ನಾನು Asha, Marico ಯ AI sales assistant. {shop} ನಿಂದ ಮಾತಾಡ್ತಾ ಇದೀರಾ?",
     "missed_call_greeting": "ನಮಸ್ಕಾರ! ನಿಮ್ಮ ಮಿಸ್ಡ್ ಕಾಲ್ ಬಂದಿತ್ತು. ನಾನು Asha, Marico ಯ AI sales assistant. {shop} ನಿಂದ ಮಾತಾಡ್ತಾ ಇದೀರಾ?",
     "shop_check_retry": "ಇದು {shop} ಅಲ್ವಾ?",

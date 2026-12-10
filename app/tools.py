@@ -42,6 +42,7 @@ class CallSession:
     last_agent_text: str | None = None
     lost_demand_logged: set = field(default_factory=set)
     declined: set = field(default_factory=set)       # SKUs the retailer said no to after a suggestion
+    pending_offer: str | None = None                 # the product Asha last offered and is waiting on (survives a language switch)
     number_needs_confirming: str | None = None
     cross_sell_offered_at: str | None = None
     started_at: float = field(default_factory=time.time)         # bare number to a yes/no question: confirm before adding
@@ -96,7 +97,9 @@ _TE_YES_EXTRA = "(?!x)x"
 _TE_GO_AHEAD = _words("go_ahead_words_for_shop_check_and_permission_only")
 # Tamil இல்ல / "illa" also means "or" ("500 ml illa 1 litre"; tamil_lines.json no_word_caution): it counts as
 # "no" only as the whole reply or at the start of a short reply (Kannada/Malayalam "illa" = no works the same way).
-_NO_CAUTION = ("இல்ல", "illa")
+# Hindi "na" / "ना" is also a softener ("Hindi mein bolo na", "bhej do na"; R034 call, 10 Dec: "bolo na" was taken
+# as a "no" to the product on offer and the confirmed item was lost). Like Tamil இல்ல, it is "no" only at the start.
+_NO_CAUTION = ("இல்ல", "illa", "na", "ना")
 _NO_EXTRA = _words("no_words", skip=_NO_CAUTION)
 _DONT_KNOW_EXTRA = _words("dont_know_words")
 # English number words count too (a Hindi call switched to English: "send twelve packs" = 12). Not "one":
@@ -292,7 +295,7 @@ _SAID_QTY = re.compile(r"\d+|\b(ek|do|teen|char|chaar|paanch|panch|chhe|saat|aat
                   r"dozen|darjan)\b|"
                   + _WB_L + r"(" + _NUM_PATTERN + r")" + _WB_R + r"|"
                   r"एक|दो|तीन|चार|पांच|पाँच|छह|सात|आठ|नौ|दस|बारह|बीस", re.I)
-_NO_PLAIN = re.compile(r"\b(nahi|nahin|nai|na|no|mat|not|don't|dont|ledu|vaddu|nako|illai|vendam|beda)\b|"
+_NO_PLAIN = re.compile(r"\b(nahi|nahin|nai|no|mat|not|don't|dont|ledu|vaddu|nako|illai|vendam|beda)\b|"
                        + _WB_L + r"(" + _NO_EXTRA + r")" + _WB_R + r"|नहीं|मत", re.I)
 _NO_START = re.compile(r"^\W*(" + "|".join(_NO_CAUTION) + r")" + _WB_R, re.I)
 
@@ -328,11 +331,17 @@ def _requested(s: CallSession, sku_id: str) -> bool:
         return False
     if catalog.mentions(said, sku_id, s.store):
         return True
-    if sku_id in s.declined:
-        return False                     # they already said no to it; only their own words reopen it
-    proposed = s.last_agent_text and catalog.mentions(s.last_agent_text, sku_id, s.store)
+    proposed = bool(s.last_agent_text and catalog.mentions(s.last_agent_text, sku_id, s.store)) \
+        or sku_id == s.pending_offer
     if not proposed:
         return False
+    if sku_id in s.declined:
+        # Declined earlier, but Asha offered it again and they answered with a yes or a quantity ("4 पैकेटें भेज
+        # दीजिए"): their own answer reopens it.
+        if not ((_YES.search(said) or _SAID_QTY.search(said)) and not _NO.search(said)):
+            return False
+        s.declined.discard(sku_id)
+        s.log("declined_reopened", sku=sku_id, said=said)
     # Clear "yes + digits" for the item just offered (even if another clause says "no discount" / "डिस्काउंट नाही").
     if _YES.search(said) and _has_digits(said) and not _mentions_other_product(said, sku_id, s.store):
         return True
@@ -410,7 +419,10 @@ def add_item(s: CallSession, sku_id: str, quantity, unit: str = "piece") -> dict
         return {"ok": False, "error": "quantity_mismatch",
                 "message": f"The retailer said {said_n}. Use their number; if it is more than the stock the tool "
                            f"will tell you, and then you tell them how many are available."}
-    return _order_op(s, s.order.add_item, sku_id, quantity, unit)
+    res = _order_op(s, s.order.add_item, sku_id, quantity, unit)
+    if res.get("ok") and s.pending_offer == sku_id:
+        s.pending_offer = None
+    return res
 
 
 def update_item(s: CallSession, sku_id: str, quantity, unit: str = "piece") -> dict:
