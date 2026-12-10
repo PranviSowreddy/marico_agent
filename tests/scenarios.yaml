@@ -219,5 +219,5 @@ scenarios:
     persona: >
       You speak Telugu (write in Telugu script). Confirm you are Mahalaxmi Mart ("అవును, చెప్పండి").
       You want 11 packs of Parachute coconut oil 500 ml ("Parachute 500 ml పదకొండు ప్యాక్‌లు పంపండి").
-      Politely decline other due suggestions and extra items ("వద్దు"), and confirm the order when Asha reads it back ("అవును, కन्ఫर्म చేయండి").
+      Politely decline other due suggestions and extra items ("వద్దు"), and confirm the order when Asha reads it back ("అవును, కన్ఫర్మ్ చేయండి").
     checks: {order: {P001: 11}, read_backs_min: 1, outcome: [ORDER_PLACED]}

@@ -17,7 +17,7 @@ cd marico-agent
 uv venv --python 3.12 .venv && source .venv/bin/activate
 uv pip install -r requirements.txt
 cp .env.example .env          # add OPENROUTER_API_KEY and SARVAM_API_KEY (GROQ/GEMINI optional fallbacks)
-python -m pytest -q           # 237 tests, no network
+python -m pytest -q           # 426 tests, no network
 uvicorn app.server:app --port 8000 --reload   # open http://localhost:8000 in Chrome, allow the mic
 ```
 Tabs: **Call** · **Today's call queue** · **Distributor alerts** (stock-out early warning) · **Visit list** (field follow-ups).
@@ -34,7 +34,7 @@ Other commands:
 ```bash
 python -m scripts.plan_calls      # today's call queue with reasons + the data audit
 python -m scripts.cli_call R003   # a typed call in the terminal
-python -m tests.harness           # 22 scenario calls (21/22 full run; 1 miss = simulator skipped its line, passes after fix; ~$0.15 OpenRouter)
+python -m tests.harness           # 24 scenario calls (21/22 baseline full run; ~$0.15 OpenRouter)
 python -m scripts.spend           # OpenRouter spend so far
 python -m scripts.reset_demo      # start a demo clean: clears orders, tasks, insights, call logs (keeps a backup)
 HARNESS_RETAILER=openrouter,groq python -m tests.harness   # choose the simulated retailer's model for one run
@@ -76,7 +76,7 @@ Assamese is spoken with the Bengali voice (Sarvam has no Assamese voice). The su
 | `app/language.py` | Line files, scripts, explicit switch requests in any script, voice from script (`language_for`) |
 | `app/providers/` | LLM, speech-to-text and text-to-speech adapters with fallback |
 | `app/server.py`, `web/index.html` | Voice web app and live panel |
-| `tests/` | Unit tests per rule and per live-test bug; `harness.py` + `scenarios.yaml` for 22 scenario calls |
+| `tests/` | Unit tests per rule and per live-test bug; `harness.py` + `scenarios.yaml` for 24 scenario calls |
 
 ## Business logic
 - **When to call:** due = days since last order ÷ purchase cycle ≥ 1.0. Priority = how overdue
