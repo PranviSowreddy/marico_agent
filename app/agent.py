@@ -45,7 +45,9 @@ HARD RULES (the tools enforce these; do not fight them)
 - "Haan bolo" / "go ahead" means they are listening, not ordering.
 - A quantity change uses update_item (it REPLACES the quantity). Any change after read-back needs a fresh read-back and a fresh yes.
 - If a tool returns ok=false, explain simply and ask what they want instead (e.g. only 13 available -> offer 13).
-- No discounts, schemes or price changes exist. Politely say prices are fixed by the distributor; log_market_insight(kind="discount_request").
+- No discounts, schemes or price changes exist. On the FIRST ask, answer directly: prices are fixed by the distributor, so you cannot give a discount, and you have noted the request (code records it). Then continue with the order.
+- Never mention the system, tools, errors or technical problems to the retailer. If a tool fails, just continue the conversation.
+- Never call the person by a name heard in the call (transcripts mangle names: "owner's son" -> "Honour Sun"). Use only "ji" / "जी".
 - At most one cross-sell per call. Never push after a no.
 - Complaint about a past order, at ANY point -> log_complaint that same turn, apologise, say a sales representative will contact them, no promises of refunds. Then ask if they still want to order today.
 - They ask for a human / a real person / a sales representative -> escalate_to_human straight away, say a sales representative will call them back, and do not keep selling. end_call(ESCALATED) unless they still want to order.
@@ -114,6 +116,19 @@ COMPLAINT = re.compile(r"kam (aa|mil|th|nikl|pahunch)|kam diya|kam bheja|short|d
                        r"\b(wrong|galat|galt)" + _ORDER_WORD + r"|(maal|saman|samaan|order|delivery)\s+galat|"
                        r"कम आ|कम मिल|खराब|ख़राब|टूट|शिकायत|(गलत|ग़लत)\s+(माल|सामान|ऑर्डर|डिलीवरी|पीस|पैक)|"
                        r"(माल|सामान|ऑर्डर|डिलीवरी)\s+(गलत|ग़लत)", re.I)
+
+# Discount asks: refused and recorded in code (live bug, 10 Dec: the logging tool crashed and the refusal was lost).
+DISCOUNT = re.compile(r"\b(discount|dis ?count|chhoot|chhut|chut|concession|kam rate|rate kam|price kam|kam price|"
+                      r"less price|lower price|reduce the price|scheme)\b|\d+\s*(%|percent|परसेंट|प्रतिशत)|"
+                      r"छूट|डिस्काउंट|स्कीम|रेट कम|कम रेट", re.I)
+
+# Sentences that leak internals ("the system isn't accepting it"): removed before speaking.
+INTERNAL = re.compile(r"\b(system|tool|error|technical|server|database|glitch|bug)s?\b|सिस्टम|टेक्निकल|एरर|तकनीकी", re.I)
+
+# Words that may precede "ji" without being a name.
+_NOT_NAMES = {"haan", "han", "ha", "theek", "thik", "achha", "accha", "bilkul", "sahi", "namaste", "dhanyavaad",
+              "dhanyawad", "shukriya", "okay", "ok", "sure", "thank", "thanks", "yes", "no", "nahi", "boliye", "bolo",
+              "हाँ", "हां", "ठीक", "अच्छा", "बिल्कुल", "सही", "नमस्ते", "धन्यवाद", "शुक्रिया", "बोलिए", "बोलो", "नहीं", "है"}
 
 # A bare "9" after a yes/no question is often a misheard "no" (नौ): ask, never act.
 CLARIFY_NINE = {
@@ -232,6 +247,12 @@ class Agent:
                 return self._say_fixed(CLARIFY_NINE.get(s.language, CLARIFY_NINE["English"]), "bare_nine")
             s.number_needs_confirming = bare
 
+        if DISCOUNT.search(retailer_text) and s.identity_verified:
+            tools.log_market_insight(s, "discount_request", f"(auto-logged from retailer's words) {retailer_text}")
+        # Complaint: logged by code before the LLM, so the turn needs one LLM round, not two (latency, 10 Dec).
+        if COMPLAINT.search(retailer_text) and not any(e["kind"] == "complaint" for e in s.events):
+            tools.log_complaint(s, f"(logged from retailer's words) {retailer_text}")
+            s.log("complaint_logged_by_code")
         note = self._turn_note(retailer_text, bare)
         hint = {"role": "system", "content": note}
         complaint_said = bool(COMPLAINT.search(retailer_text))
@@ -324,12 +345,18 @@ class Agent:
         """Per-turn system note, decided in code: reply language + anything code noticed."""
         s = self.session
         note = language.reply_instruction(s.language)
-        if COMPLAINT.search(retailer_text) and not any(e["kind"] == "complaint" for e in s.events):
-            note += (" The retailer just reported a problem with a past order: call log_complaint now with a "
-                     "short description, apologise, then continue.")
+        if COMPLAINT.search(retailer_text) and s.events and s.events[-1]["kind"] == "complaint_logged_by_code":
+            note += (" The retailer just reported a problem with a past order. Code has already logged the complaint "
+                     "for a sales representative: do not call log_complaint. Apologise in one sentence, say a sales "
+                     "representative will contact them (no promise of refunds), then ask if they still want to "
+                     "order today.")
         if HUMAN.search(retailer_text):
             note += (" The retailer asked for a human: call escalate_to_human now. If an order is waiting for "
                      "confirmation, first ask whether to confirm today's order before handing over.")
+        if DISCOUNT.search(retailer_text):
+            note += (" The retailer asked for a discount. Code has already recorded the request: do not call any tool "
+                     "for it. Reply directly in one or two sentences: prices are fixed by the distributor so you cannot "
+                     "give a discount, and you have noted their request. Then continue with the order.")
         declined = self._note_declined(retailer_text)
         if declined:
             note += f" The retailer just declined {declined}: do not offer it again, move on."
@@ -353,6 +380,7 @@ class Agent:
             # The read-back is spoken from the real order, in code: one short sentence per item + total.
             text = tools.spoken_read_back(s, s.language)
             s.log("read_back_spoken_from_code")
+        text = self._scrub(text)
         if not text:
             s.log("empty_reply", reason="model returned no speech", raw=(reply.content or "")[:200])
             text = SAFE_LINE.get(s.language, SAFE_LINE["English"])
@@ -370,6 +398,25 @@ class Agent:
             s.log("auto_end", reason="end_call written in speech")
             self.hangup()
         return text
+
+    def _scrub(self, text: str) -> str:
+        """Code checks on speech: no internal errors, no names taken from the transcript."""
+        s = self.session
+        if INTERNAL.search(text):
+            parts = re.split(r"(?<=[.!?।])\s+", text)
+            kept = [p for p in parts if not INTERNAL.search(p)]
+            s.log("internal_text_removed", removed=[p for p in parts if INTERNAL.search(p)])
+            text = " ".join(kept)
+        heard = " ".join(e["text"] for e in s.events if e["kind"] == "heard")
+        shop = s.store.retailer(s.retailer_id)["Retailer_Name"].lower()
+
+        def drop_name(m):
+            word = m.group(1)
+            if word.lower() in _NOT_NAMES or word.lower() in shop or not re.search(rf"\b{re.escape(word)}\b", heard, re.I):
+                return m.group(0)
+            s.log("name_removed", name=word)
+            return m.group(2)
+        return re.sub(r"(?<![\w\u0900-\u097F])([A-Za-z]+|[\u0900-\u097F]+)\s+(ji|जी)(?![\wऀ-ॿ])", drop_name, text)
 
     def _clarify_after_refusals(self, tc: dict) -> str:
         """Clarifying question when the same tool call was refused twice in a turn."""

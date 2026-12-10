@@ -528,3 +528,106 @@ def test_card_margin_is_mrp_minus_billing():
     from app import recommend
     c = recommend.context_card("R003", True)
     assert {r["sku_id"]: r["margin_per_pack_inr"] for r in c["recommended"]} == {"P009": 38, "P010": 70, "P006": 42}
+
+
+# --- Live test 10 Dec: discount, regional affirmatives, names, wrong number -------------------------------
+
+def _verified(oms, *steps):
+    a = Agent("R003", oms, chat=scripted("धन्यवाद जी! आपका रेगुलर ऑर्डर लेने के लिए कॉल किया है — अभी दो मिनट बात हो "
+                                         "सकती है?", *steps))
+    a.opening()
+    a.respond("haan ji")
+    assert a.session.identity_verified
+    return a
+
+
+def test_log_market_insight_never_fails_and_stores_once(oms):
+    """Live bug: s.log(kind=...) clashed with log()'s own `kind`, so every call raised TypeError."""
+    from app.tools import call_tool
+    s = Agent("R003", oms, chat=scripted()).session
+    r = call_tool(s, "log_market_insight", {"kind": "discount_request", "details": "asked 5%"})
+    assert r["ok"]
+    assert call_tool(s, "log_market_insight", {"kind": "discount_request", "details": "again"})["ok"]
+    assert call_tool(s, "log_market_insight", {"kind": "weird", "note": "x"})["ok"]          # odd args tolerated
+    kinds = [i["kind"] for i in oms.insights(s.call_id)]
+    assert kinds == ["discount_request", "other"]                                          # one row per kind
+
+
+@pytest.mark.parametrize("ask", ["Can I get 5% discount?", "I want 5% discount on product."])
+def test_first_discount_ask_gets_refusal_and_is_logged(oms, ask):
+    """Both live phrases: refused on the first ask (not "say that once more"), logged once, even though the
+    model calls log_market_insight twice as Haiku did."""
+    refusal = "I'm sorry, I can't offer a discount. Prices are fixed by the distributor. I've noted your request."
+    ins = call("log_market_insight", kind="discount_request", details=ask)
+    a = _verified(oms, [ins], [ins], refusal)
+    reply = a.respond(ask)
+    assert reply == refusal
+    assert not any(e["kind"] == "empty_reply" for e in a.session.events)
+    assert [i["kind"] for i in oms.insights(a.session.call_id)] == ["discount_request"]
+    assert "asked for a discount" in a.chat.seen[-1]["messages"][-1]["content"]            # turn note
+
+
+def test_discount_logged_in_code_when_model_skips_tool(oms):
+    a = _verified(oms, "Sorry, prices are fixed by the distributor, so I can't give a discount. I've noted it.")
+    a.respond("I want 5% discount on product.")
+    assert [i["kind"] for i in oms.insights(a.session.call_id)] == ["discount_request"]
+
+
+def test_internal_error_never_spoken(oms):
+    leaked = ("I'm sorry, I can't offer a discount. Prices are fixed by the distributor. I've tried to note your "
+              "request, but the system isn't accepting it right now. Is there anything else you'd like to add?")
+    a = _verified(oms, leaked)
+    reply = a.respond("I want 5% discount on product.")
+    assert "system" not in reply.lower() and reply.startswith("I'm sorry, I can't offer a discount.")
+    assert reply.endswith("anything else you'd like to add?")
+
+
+def test_name_from_transcript_not_used(oms):
+    """'I am owner's son' was heard as 'Honour Sun'; the agent then said 'Honour ji'. Only 'ji'."""
+    a = _verified(oms, "Okay Honour ji, last time you took 15 packs. Shall I send 13?")
+    reply = a.respond("I am Honour Sun.")
+    assert "Honour" not in reply and reply.startswith("Okay ji,")
+    b = _verified(oms, "ठीक है जी, धन्यवाद जी।")
+    assert b.respond("ठीक है") == "ठीक है जी, धन्यवाद जी।"                                  # ordinary "ji" kept
+
+
+@pytest.mark.parametrize("heard", ["Aa cheppandi", "Avunu cheppandi", "avunu", "sare", "ho", "haa", "aamaam",
+                                   "sari", "howdu", "अवुनु", "हो"])
+def test_regional_affirmatives_verify_shop(oms, heard):
+    a = Agent("R003", oms, chat=scripted("ठीक है जी।"))
+    a.opening()
+    a.respond(heard)
+    assert a.session.identity_verified
+
+
+@pytest.mark.parametrize("heard", ["avunu", "sare", "ho", "aamaam", "howdu"])
+def test_regional_yes_accepts_proposed_quantity(oms, heard):
+    from app import tools
+    s = Agent("R003", oms, chat=scripted()).session
+    s.last_agent_text = "Last time 15 packs of Parachute Coconut Oil 500 ml. Shall I send 15 packs?"
+    s.last_retailer_text = heard
+    assert tools._YES.search(heard) and not tools._NO.search(heard)
+
+
+def test_wrong_number_is_not_a_complaint(oms):
+    a = Agent("R003", oms, chat=scripted("माफ़ कीजिए जी, धन्यवाद।"))
+    a.opening()
+    a.respond("Sorry, wrong number.")
+    assert not any(e["kind"] in ("complaint", "complaint_auto_logged") for e in a.session.events)
+    assert not [t for t in oms.tasks(a.session.call_id) if t["kind"] == "complaint"]
+
+
+def test_confirmation_starts_with_a_short_sentence(oms):
+    from app import tools
+    s = Agent("R003", oms, chat=scripted()).session
+    assert tools.spoken_confirmation(s, "English").startswith("Your order is confirmed. ")
+    assert tools.spoken_confirmation(s, "Hindi").startswith("आपका ऑर्डर कन्फ़र्म हो गया है। ")
+
+
+def test_complaint_logged_by_code_in_one_llm_round(oms):
+    a = _verified(oms, "माफ़ कीजिए जी, sales representative आपसे संपर्क करेंगे। क्या आज ऑर्डर देना चाहेंगे?")
+    calls_before = a.usage["llm_calls"]
+    a.respond("pichli baar delivery mein 3 packet kam aaye")
+    assert a.usage["llm_calls"] - calls_before == 1
+    assert [t["kind"] for t in oms.tasks(a.session.call_id)].count("complaint") == 1
+    assert "do not call log_complaint" in a.chat.seen[-1]["messages"][-1]["content"]

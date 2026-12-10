@@ -82,8 +82,11 @@ NOT_RETAILER = re.compile(
 
 
 _ID_YES = re.compile(r"\b(haan|han|haa|haanji|yes|yeah|yep|sahi|bilkul|correct|right|ji haan|ji ha|ha ji|pakka|"
-                     r"pakki|theek|thik|haan bolo|bolo ji|boliye|bol raha|bol rahi|bol rahe|main hi|hum hi|speaking)\b|"
+                     r"pakki|theek|thik|haan bolo|bolo ji|boliye|bol raha|bol rahi|bol rahe|main hi|hum hi|speaking|"
+                     r"avunu|avnu|sare|aamaam|aamam|aama|sari|howdu|houdu|cheppandi|sollunga|heli|bola)\b|"
                      r"हाँ|हां|हा जी|जी हाँ|सही|बिल्कुल|पक्का|ठीक|बोलिए|बोलो जी|बोल रहा|बोल रही|मैं ही|हम ही|"
+                     r"अवुनु|अवुनू|अवनु|आमाम|आमा|हौदु|होदु|चेप्पंडि|चेप्पण्डि|सरे|"
+                     r"^\W*(ho|हो|हो जी|ho ji)\W*$|"
                      r"^\s*(जी|ji)\W*$", re.I)
 
 
@@ -228,7 +231,8 @@ def _order_op(s: CallSession, fn, *args) -> dict:
 
 
 _YES = re.compile(r"\b(haan|han|haa|ha|ji|yes|yeah|ok|okay|theek|thik|chalega|bhej|bhejo|bhejiye|de|do|dedo|"
-                  r"daal|daalo|dal|add|kar|karo|lagao|laga|sure|done|dono|sab|wahi|same|please|zaroor)\b|"
+                  r"daal|daalo|dal|add|kar|karo|lagao|laga|sure|done|dono|sab|wahi|same|please|zaroor|"
+                  r"avunu|avnu|sare|aamaam|aamam|sari|howdu|houdu)\b|^\W*(ho|हो)\W*$|अवुनु|आमाम|हौदु|होदु|"
                   r"हाँ|हां|जी|ठीक|भेज|डाल|दो|दे दो", re.I)
 _SAID_QTY = re.compile(r"\d+|\b(ek|do|teen|char|chaar|paanch|panch|chhe|saat|aath|nau|das|gyarah|barah|bees|"
                   r"pachees|tees|pachas|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty|"
@@ -359,9 +363,9 @@ def spoken_confirmation(s: CallSession, language: str) -> str:
     summ = s.order.summary()
     if language == "Hindi":
         items = "; ".join(f"{ln['product']} {ln['pack_size']}, {ln['quantity_units']} पैक" for ln in summ["lines"])
-        return f"आपका ऑर्डर कन्फ़र्म हो गया है: {items}। कुल {_inr(summ['total_value_inr'])} रुपये। धन्यवाद जी!"
+        return f"आपका ऑर्डर कन्फ़र्म हो गया है। {items}। कुल {_inr(summ['total_value_inr'])} रुपये। धन्यवाद जी!"
     items = "; ".join(f"{ln['product']} {ln['pack_size']}, {ln['quantity_units']} packs" for ln in summ["lines"])
-    return f"Your order is confirmed: {items}. Total {_inr(summ['total_value_inr'])} rupees. Thank you!"
+    return f"Your order is confirmed. {items}. Total {_inr(summ['total_value_inr'])} rupees. Thank you!"
 
 
 def whatsapp_confirmation(record: dict, language: str) -> str:
@@ -506,9 +510,19 @@ def set_do_not_call(s: CallSession, reason: str = "") -> dict:
     return {"ok": True, "message": "Apologise for the disturbance, confirm they will not be called again, end."}
 
 
-def log_market_insight(s: CallSession, kind: str, details: str) -> dict:
+INSIGHT_KINDS = ("competitor_promotion", "demand_signal", "discount_request", "feedback", "other")
+
+
+def log_market_insight(s: CallSession, kind: str = "other", details: str = "", **extra) -> dict:
+    """Never fails: unknown kinds become "other", extra arguments go into the details, and the same kind
+    is stored once per call. (Live bug, 10 Dec: s.log(kind=...) clashed with log()'s own `kind`, so every
+    call raised and the agent told the retailer the system was not accepting the request.)"""
+    kind = kind if kind in INSIGHT_KINDS else "other"
+    details = " ".join(str(v) for v in [details, *extra.values()] if v).strip()
+    if any(e["kind"] == "insight" and e.get("insight_kind") == kind for e in s.events):
+        return {"ok": True, "message": "Already noted in this call. Do not mention it again; continue."}
+    s.log("insight", insight_kind=kind, details=details)
     s.oms.add_insight(s.call_id, s.retailer_id, kind, {"details": details})
-    s.log("insight", kind=kind, details=details)
     return {"ok": True, "message": "Noted. Thank them for the information; do not force an order."}
 
 

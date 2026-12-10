@@ -88,3 +88,7 @@ Skipped: delivery dates (no data), festival greetings / loyalty points (invented
 | 43 | Final build: full run 21/22 (CS05 miss = retailer never switched language); with the switch injected, 22/22 | Evidence for the deck |
 | 44 | A call outcome must be backed by its record: CALLBACK needs a booked callback, ESCALATED an escalation, DNC a Do-Not-Call record | Final run (CS04): the model ended a call as callback with nothing booked |
 | 45 | Final full run (Haiku agent, gpt-oss-120b retailer): 21/22; after the fix, CS04 and four related scenarios 10/10 on rerun | Evidence for the deck |
+| 46 | Discount asks are refused on the first ask and recorded by code; log_market_insight never fails and stores one row per kind | Live test 10 Dec: the logging tool crashed (argument clash), the first ask got "say that once more" and the second told the retailer the system was not accepting it |
+| 47 | Speech never mentions the system, tools or errors (code removes such sentences), and never uses a name heard in the call (only "ji") | Same test; "owner's son" was transcribed "Honour Sun" and the agent said "Honour ji" |
+| 48 | Regional affirmatives accepted at the shop check and yes/no questions (avunu, sare, ho, haa, aamaam, sari, howdu, "cheppandi") | "Avunu cheppandi" stalled the shop check |
+| 49 | Complaints are logged by code before the LLM, so the turn needs one LLM round instead of two; confirmation starts with a short sentence so audio starts sooner | Exception turns took 4.5-4.9 s |
